@@ -1,0 +1,17 @@
+.tools/
+.gradle/
+build/
+local.properties
+*.iml
+*.log
+.keys/
+out/
+*.keystore
+*.jks
+*.apk
+*.p12
+*.env
+*.local
+.idea/
+.vscode/
+__pycache__/

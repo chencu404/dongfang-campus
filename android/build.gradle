@@ -1,0 +1,35 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'io.github.chencu404.dongfang'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'io.github.chencu404.dongfang'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+    }
+    sourceSets {
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            java.srcDirs = ['src/main/java']
+            assets.srcDirs = ['../web']
+            res.srcDirs = ['res']
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    if (rootProject.file('.keys/dev.jks').isFile()) {
+        signingConfigs.debug.storeFile = rootProject.file('.keys/dev.jks')
+        signingConfigs.debug.keyAlias = 'dongfang'
+    }
+}
+tasks.named('check') {
+    dependsOn rootProject.tasks.named('testCampus')
+}

@@ -1,0 +1,8 @@
+plugins {
+    id 'com.android.application' version '8.9.2' apply false
+}
+
+tasks.register('testCampus', Exec) {
+    workingDir rootDir
+    commandLine 'node', '--test', 'test/core.test.js'
+}
