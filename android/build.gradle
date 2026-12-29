@@ -14,8 +14,8 @@ android {
         applicationId 'io.github.chencu404.dongfang.nativeapp'
         minSdk 26
         targetSdk 35
-        versionCode 5
-        versionName '1.0.0-rc.2'
+        versionCode 6
+        versionName '1.0.0'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
 
@@ -36,6 +36,21 @@ android {
     if (rootProject.file('.keys/dev.jks').isFile()) {
         signingConfigs.debug.storeFile = rootProject.file('.keys/dev.jks')
         signingConfigs.debug.keyAlias = 'dongfang'
+    }
+    // The release key stays on the developer's machine. Without it the release build is left unsigned.
+    def releaseKey = rootProject.file('.keys/release.properties')
+    if (releaseKey.isFile()) {
+        def key = new Properties()
+        releaseKey.withInputStream { key.load(it) }
+        signingConfigs {
+            release {
+                storeFile rootProject.file(key.storeFile)
+                storePassword key.password
+                keyAlias key.keyAlias
+                keyPassword key.password
+            }
+        }
+        buildTypes.release.signingConfig signingConfigs.release
     }
     buildTypes {
         // The local test APK uses the same developer signature, with debugging disabled.
