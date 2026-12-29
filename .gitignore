@@ -1,5 +1,6 @@
 .tools/
 .gradle/
+.kotlin/
 build/
 local.properties
 *.iml
@@ -9,6 +10,7 @@ out/
 *.keystore
 *.jks
 *.apk
+*.apk.idsig
 *.p12
 *.env
 *.local

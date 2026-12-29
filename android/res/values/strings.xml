@@ -1,3 +1,9 @@
 <resources>
-    <string name="portal_tip">jw.hljeu.edu.cn  ·  登录后点个人课表 → 列表 → 读取列表</string>
+    <string name="app_name">东方课表 · 原生</string>
+    <style name="CampusTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FFF9F2</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">#FFF9F2</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+    </style>
 </resources>

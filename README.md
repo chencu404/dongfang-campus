@@ -1,38 +1,55 @@
-# 东方课表
+# 东方课表 · Android 原生版
 
-面向黑龙江东方学院的非官方校园助手。参考 [NEWclass](https://github.com/adnogpu/newclass) 的功能思路，独立实现，使用独立的 Git 历史、图标和包名。
+面向黑龙江东方学院学生的独立第三方应用。参考 [NEWclass](https://github.com/adnogpu/newclass) 的产品思路，使用自己的代码、图标、仓库和提交历史。与学校及参考项目无隶属关系。
 
-## 使用
+本分支 `feature/native-campus` 提供 Kotlin 与 Jetpack Compose 版 0.2.0。`main` 保留 0.1.0 原型。原生版包名为 `io.github.chencu404.dongfang.nativeapp`，可以和原型同时安装。两者独立存储，旧版个人课表和待办不会自动迁移。仓库中的 `web/` 仍可作为原型单独运行，不打包到原生应用。
 
-- 首次启动显示示例课表。点「使用我的课表」建立个人课表，也可以直接导入。示例不会混入个人记录。
-- 在「课表 → 导入课表」核对第一教学周的周一。预填日期 2026-08-24 对应 2026–2027 学年第一学期。其他学期需自行核对[学校校历](https://www.hljeu.edu.cn/jw/1511/list.htm)。
-- Android 测试版可点「打开学校教务系统」，在学校网页自行登录，点顶部「个人课表」，选择学期，查询后切换到「列表」，点「读取列表」。核对数量、楼栋和时间后再确认导入。此流程尚未完成 Android 上的真实账号联调。
-- 浏览器版打开 web/index.html。可在[教务系统](https://jw.hljeu.edu.cn/jwglxt/xtgl/login_slogin.html)首页点课表的「更多」，切到「列表」，从星期一开始复制列表，在导入页粘贴。如果校方调整页面、需要其他域名或校内网络，请使用粘贴或手动录入。
-- 支持表格文本，列依次为课程名、星期（1–7）、开始节、结束节、周次、地点、教师、作息楼栋。最后三列可省略。分段周次包含英文逗号时用制表符分列。兼容部分正方 kbList JSON。
-- 导入追加到当前课表，完全重复的记录会跳过。重新导入不会自动删除调课前的旧课。只维护一份个人课表，换学期前先备份。
-- 课表按北京时间显示，支持单双周、分段周、冲突提示和考试安排。按[教务处上课时间表](https://www.hljeu.edu.cn/jw/2017/0508/c714a9015/page.htm)区分主楼与一教、二教。只显示楼号字母的地点默认按主楼处理，请手动核对第 3、4 节。
-- 待办与考试需手动添加。目前无后台同步、成绩抓取或宿舍电量查询。
+## 开始使用
 
-## 隐私
+1. 首次可点「先看示例课表」离线体验今日安排和周课表。示例采用虚构课程，不写入个人记录。
+2. 使用本人学号和密码，点「登录并同步课表」。学校要求图片验证码时由本人填写。需要短信、协议确认、账号恢复等操作时，先通过「登录帮助」进入[学校教务系统](https://jw.hljeu.edu.cn/jwglxt/xtgl/login_slogin.html)处理，再回到应用重新登录。浏览器登录状态不会自动传入应用。
+3. 登录成功后立即读取教务系统当前选中学期的个人课表。点击课程查看周次、教室、教师和上课时间。点击周课表中的日期可查看当天安排。
+4. 在「我的」里可以立即同步、关闭自动同步、校准第 1 周周一或退出并清除本机记录。换账号前先退出。退出只清除应用本机数据。
 
-- 个人数据由本机 WebView 或浏览器的 localStorage 保存。网页与 Android 之间互不自动同步。卸载或清理数据前请在设置中导出备份，备份是明文。
-- Android 使用单独的 WebView 访问教务系统，只允许学校教务主机上的 HTTPS 页面。应用不读取密码框、验证码和 Cookie。点「读取列表」时，仅从指定个人课表页面读取可见表格中星期标题开始的行。请关闭教务窗口以清除该应用 WebView 的 Cookie。
-- 不要将个人课表、账号、登录凭据、备份、签名密钥、模拟器数据或本机路径提交到 Git。测试只使用虚构课程。
+**联调范围**　已用 Android 模拟器验证公开登录表单与公钥读取。登录提交、课表响应和会话轮换通过本地 HTTPS 模拟服务与虚构数据验证。真实学生账号的登录和个人课表下载仍待本人在设备上验证。首次使用请和学校的个人课表核对学期、课程、周次及调课情况。
 
-## 开发
+## 同步与离线使用
 
-Android Studio 打开仓库根目录，选择 JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0。使用 Gradle Wrapper 8.11.1 和 Android Gradle Plugin 8.9.2。测试需要 Node.js 22+。本地 SDK 位置由 Android Studio 写入 local.properties，或设置 ANDROID_HOME。
+- 登录页、今日安排、周课表和账号页均由 Compose 绘制。应用直接使用学校 HTTPS 服务，解析表单、学期选项和个人课表数据，不运行网页脚本。仅主动选择「学校教务入口」时打开外部浏览器。
+- 自动同步默认开启。登录成功后即使未开启此选项也会同步一次。开启后，回到前台距上次尝试满 30 分钟会检查更新。网络异常后等待 1 分钟即可在下次回到前台时再次尝试。手动刷新可以随时发起。
+- [WorkManager](https://developer.android.com/develop/background-work/background-tasks/persistent/getting-started/define-work) 在有网络时安排约每 6 小时一次的后台任务，执行时间受 Android 省电和后台限制影响。任务只复用已有会话。登录失效后停止自动同步，保留上次成功的课表，待本人重新登录。
+- 同步失败、已有课程但本次为空、字段格式异常、学号或学期不一致时，不覆盖旧课表。请检查页面上方的提示及「我的」中的上次成功时间。
+- 使用北京时间，支持单双周、分段周、冲突提示和第 1 至 10 节。优先采用教务页面校历，已记录 2026–2027 学年第一学期的首周周一为 2026-08-24。其余学期缺少校历时显示推算提示，可按[学校校历](https://www.hljeu.edu.cn/jw/1511/list.htm)手动校准。
+- 作息参考[教务处上课时间表](https://www.hljeu.edu.cn/jw/2017/0508/c714a9015/page.htm)。一教、二教第 3、4 节按对应作息显示。未识别出楼栋时默认按主楼处理。具体课程以学校安排为准。
+
+## 数据与接口
+
+客户端仅向 `https://jw.hljeu.edu.cn/jwglxt/` 内的同源 HTTPS 地址请求数据，不设中转服务器。学校公开登录页提供表单和公钥。应用按校方表单处理登录，遇到无法识别的确认步骤会停止提交。自动任务不会重复提交密码、代填验证码或替用户同意协议。
+
+应用适配的是学校教务前端使用的请求格式。个人课表入口为在校内学生页面确认的 `N2151`，课表查询格式参考[正方兼容资料](https://github.com/openschoolcn/zfn_api/blob/main/zfn_api.py)。没有校方提供的稳定开放 API 保证，学校调整后可能需要更新适配器。
+
+密码和验证码只在登录过程中使用，应用不持久化密码。会话、学号、个人课表和校准设置通过 [Android Keystore](https://developer.android.com/privacy-and-security/keystore) 管理的 AES-GCM 密钥加密，原子写入应用私有免备份目录。旧版的浏览器存储不会被读取。清除数据或卸载后无法从应用恢复离线副本。
+
+反馈问题只需提供出错步骤和应用内提示。请勿发送密码、验证码、Cookie、完整请求、个人课表或未脱敏截图。
+
+## 构建与测试
+
+用 Android Studio 打开仓库根目录。使用 JDK 17、Android SDK Platform 35、Build Tools 35.0.0、Gradle Wrapper 8.11.1、AGP 8.9.2 和 Kotlin 2.1.21。最低 Android 8.0（API 26）。SDK 路径通过 `local.properties` 或 `ANDROID_HOME` 指定。旧版网页的回归测试需要 Node.js 22 或更新版本。
 
 ~~~powershell
-.\gradlew.bat :android:assembleDebug testCampus
-.\gradlew.bat :android:lintDebug
-node --test test/core.test.js
+# Windows 本地试用包、单元测试、两种构建的 Lint 以及旧版回归测试
+.\build.ps1
+
+# 仅开发和测试 Android
+.\gradlew.bat :android:assembleDebug :android:testDebugUnitTest :android:lintDebug
+.\gradlew.bat :android:assembleDebugAndroidTest
 ~~~
 
-生成的测试包位于 android/build/outputs/apk/debug/android-debug.apk。连接开发虚拟设备后可用 Android Studio 的 Run 启动。仅向预期设备安装测试包。
+`out/dongfang-native-0.2.0.apk` 是关闭调试的本地开发签名试用包，未使用正式发行签名。Android Studio 的 Run 默认使用 debug 变体。换开发机时，签名不同的包不能直接覆盖安装。签名密钥、APK、个人数据和本机配置均不应提交。
 
-- android/src/main/java 是原生宿主、学校网页隔离与按需导入。
-- web 是今日、周课表、学习和校园界面，core.js 提供日期与导入逻辑。
-- test 是不依赖学校账号的回归测试。
-- 在 Windows 上运行 .\build.ps1 即可用 Gradle 一次完成构建、测试和 Lint 检查，并生成 out/dongfang-0.1.0.apk。
-- 当前 APK 为开发签名，两台机器独立生成的测试签名一般不能互相覆盖安装。正式发布需另备发行签名。
+设备测试建议使用专用的 Android 官方模拟器。通过 Android Studio 运行 `NativeFlowTest`、`DeviceVaultTest` 和 `PeriodicSyncTest`，覆盖虚构登录、示例模式、过期离线、开关、退出、系统密钥读写与后台任务约束。`PublicLoginTest` 默认跳过，显式传入 instrumentation 参数 `campusProbe=true` 后仅请求公开登录材料，不提交表单。
+
+- `android/src/main/java/io/github/chencu404/dongfang/portal/` 负责受限网络访问、表单适配和课表解析。
+- `data/` 负责加密存储、同步串行化和保留上次有效数据。
+- `model/` 负责课表、校历和错误分类，`ui/` 提供 Compose 界面。
+- `android/src/test/` 包含独立的本地 HTTPS 模拟测试与解析、同步测试，`android/src/androidTest/` 包含 Android 设备测试。
