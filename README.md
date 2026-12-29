@@ -1,5 +1,7 @@
 # 东方课表 · Android 原生版
 
+[更新日志](CHANGELOG.md) · [后续开发计划与验收清单](ROADMAP.md)
+
 面向黑龙江东方学院学生的独立第三方应用。参考 [NEWclass](https://github.com/adnogpu/newclass) 的产品思路，使用自己的代码、图标、仓库和提交历史。与学校及参考项目无隶属关系。
 
 本分支 `feature/native-campus` 提供 Kotlin 与 Jetpack Compose 版 0.3.0。`main` 保留 0.1.0 原型。原生版包名为 `io.github.chencu404.dongfang.nativeapp`，可以和原型同时安装。两者独立存储，0.1.0 网页原型的个人课表和待办不会自动迁移。使用相同签名从原生版 0.2.0 更新时，保留原有会话和课表。仓库中的 `web/` 仍可作为原型单独运行，不打包到原生应用。
