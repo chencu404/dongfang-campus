@@ -1,7 +1,7 @@
 package io.github.chencu404.dongfang
 
 import io.github.chencu404.dongfang.model.*
-import io.github.chencu404.dongfang.portal.SchoolPortal
+import io.github.chencu404.dongfang.portal.*
 import java.math.BigInteger
 import java.net.URLDecoder
 import java.security.KeyPairGenerator
@@ -133,6 +133,69 @@ class SchoolPortalTest {
         val error = runCatching { portal.download("student", session) }.exceptionOrNull()
         assertEquals(Problem.EXPIRED, (error as CampusException).problem)
         assertEquals(7, server.requestCount)
+    }
+
+    private fun reportSession(routes: StudentRoutes? = StudentRoutes()) = Session(
+        listOf(SessionCookie("JSESSIONID", "fake-session", "/jwglxt", Long.MAX_VALUE)), routes = routes
+    )
+
+    @Test fun upgradeReadsStudentMenuAndPaginatesWhileRotatingSession() = runBlocking {
+        server.enqueue(response("""<a id="N305005" data-url="/jwglxt/cjcx/cjcx_cxDgXscj.html">成绩</a>
+            <a id="N358105" data-url="/jwglxt/kwgl/kscx_cxXsksxxIndex.html">考试</a>"""))
+        server.enqueue(response("""{"currentPage":1,"totalPage":2,"totalResult":2,
+            "items":[{"xh":"fixture","kcmc":"课程一","cj":"合格"}]}""")
+            .addHeader("Set-Cookie", "JSESSIONID=fresh; Path=/jwglxt; HttpOnly"))
+        server.enqueue(response("""{"currentPage":2,"totalPage":2,"totalResult":2,
+            "items":[{"xh":"fixture","kcmc":"课程二","cj":"90"}]}"""))
+        server.enqueue(response("""{"totalResult":1,"items":[{"kcmc":"课程二","kssj":"待定"}]}"""))
+        val term = StudyTerm(2025, 2)
+        val grades = portal.report("fixture", reportSession(null), ReportKind.GRADES, term)
+        assertEquals(listOf("课程一", "课程二"), grades.report.grades.map { it.name })
+        val exams = portal.report("fixture", grades.session, ReportKind.EXAMS, term)
+        assertEquals("待定", exams.report.exams.single().rawTime)
+        assertEquals(4, server.requestCount)
+        assertEquals("GET", server.takeRequest().method)
+        val first = server.takeRequest()
+        assertEquals("/jwglxt/cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305005", first.path)
+        val body = first.body.readUtf8()
+        assertTrue(body.contains("xnm=2025&xqm=12"))
+        assertFalse(body.contains("fixture"))
+        assertFalse(body.contains("mm="))
+        assertTrue(body.contains("queryModel.currentPage=1"))
+        val second = server.takeRequest()
+        assertEquals("JSESSIONID=fresh", second.getHeader("Cookie"))
+        assertTrue(second.body.readUtf8().contains("queryModel.currentPage=2"))
+        val last = server.takeRequest()
+        assertEquals("/jwglxt/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105", last.path)
+        assertEquals("JSESSIONID=fresh", last.getHeader("Cookie"))
+    }
+
+    @Test fun partialDataOrExpiredSecondPageIsNotPublished() = runBlocking {
+        val head = """{"currentPage":1,"totalPage":2,"totalResult":2,"items":[{"kcmc":"课程","cj":"60"}]}"""
+        for ((other, issue) in listOf(
+            head to Problem.GRADE_FORMAT,
+            """{"currentPage":2,"totalResult":2,"items":[]}""" to Problem.GRADE_FORMAT,
+            """{"currentPage":2,"totalResult":1,"items":[{"kcmc":"B","cj":"80"}]}""" to Problem.GRADE_FORMAT,
+            """<input id="yhm">""" to Problem.EXPIRED
+        )) {
+            server.enqueue(response(head))
+            server.enqueue(response(other))
+            val failure = runCatching {
+                portal.report("fixture", reportSession(), ReportKind.GRADES, StudyTerm(2026,1))
+            }.exceptionOrNull()
+            assertEquals(issue, (failure as CampusException).problem)
+        }
+        assertEquals(8, server.requestCount)
+    }
+
+    @Test fun permissionDenialDoesNotTryOtherRoutesOrLogInAgain() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(403))
+        val failure = runCatching {
+            portal.report("fixture", reportSession(), ReportKind.GRADES, StudyTerm(2026,1))
+        }.exceptionOrNull()
+        assertEquals(Problem.RESTRICTED, (failure as CampusException).problem)
+        assertEquals(1, server.requestCount)
+        assertEquals("/jwglxt/cjcx/cjcx_cxXsgrcj.html?doType=query&gnmkdm=N305005", server.takeRequest().path)
     }
 
     companion object {

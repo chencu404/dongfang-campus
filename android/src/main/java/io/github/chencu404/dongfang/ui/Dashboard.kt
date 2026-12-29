@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.*
@@ -29,8 +30,9 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.delay
 
-private val names = listOf("今日", "周课表", "我的")
-private val icons = listOf(Icons.Outlined.Home, Icons.Outlined.DateRange, Icons.Outlined.Person)
+private val names = listOf("今日", "周课表", "成绩", "考试", "我的")
+private val icons = listOf(Icons.Outlined.Home, Icons.Outlined.DateRange, Icons.AutoMirrored.Outlined.List,
+    Icons.Outlined.Edit, Icons.Outlined.Person)
 internal val weekdayNames = "一二三四五六日"
 internal fun dateText(date: LocalDate) = "${date.monthValue}月${date.dayOfMonth}日"
 internal fun stamp(time: Long): String = when (time) {
@@ -50,6 +52,23 @@ internal fun Dashboard(vm: CampusViewModel, account: AccountView, snack: Snackba
     val today = now.toLocalDate()
     val table = if (sample) remember(today) { example(today) } else account.table
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    val current = if (sample) table?.term?.studyTerm else account.currentTerm
+    var maskGrades by rememberSaveable { mutableStateOf(false) }
+    var gradeIndex by rememberSaveable(current?.key) { mutableIntStateOf(0) }
+    var examIndex by rememberSaveable(current?.key) { mutableIntStateOf(0) }
+    val kind = when (tab) { 2 -> ReportKind.GRADES; 3 -> ReportKind.EXAMS; else -> null }
+    val choices = remember(current) { current?.choices().orEmpty() }
+    val selectedTerm = choices.getOrNull(if (tab == 2) gradeIndex else examIndex) ?: current
+    fun request(which: ReportKind?, semester: StudyTerm?, force: Boolean) {
+        if (sample || account.busy) return
+        if (which != null && semester != null) vm.syncReport(which, semester, force)
+        else if (force) vm.sync()
+    }
+    fun showTab(index: Int) {
+        if (index == 2) request(ReportKind.GRADES, choices.getOrNull(gradeIndex), false)
+        if (index == 3) request(ReportKind.EXAMS, choices.getOrNull(examIndex), false)
+        tab = index
+    }
     var date by remember(today, table?.term) { mutableStateOf(today) }
     var week by remember(today, table?.term) {
         mutableIntStateOf(table?.let { it.term.week(it.focus(today)).coerceIn(1, it.weeks) } ?: 1)
@@ -69,7 +88,7 @@ internal fun Dashboard(vm: CampusViewModel, account: AccountView, snack: Snackba
                         NavigationBarItem(
                             selected = tab == index, onClick = {
                                 if (index == 0) date = today
-                                tab = index
+                                showTab(index)
                             }, icon = { Icon(icons[index], null) }, label = { Text(name) },
                             modifier = Modifier.testTag("tab$index"),
                             colors = NavigationBarItemDefaults.colors(
@@ -82,7 +101,7 @@ internal fun Dashboard(vm: CampusViewModel, account: AccountView, snack: Snackba
         }
     ) { insets ->
         Box(Modifier.fillMaxSize().padding(insets), contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.widthIn(max = 800.dp).fillMaxSize().verticalScroll(key(tab) { rememberScrollState() })
+            Column(Modifier.widthIn(max = 800.dp).fillMaxSize().verticalScroll(key(tab, if (kind != null) selectedTerm else null) { rememberScrollState() })
                 .padding(horizontal = 16.dp).padding(top = 14.dp, bottom = 26.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
@@ -92,7 +111,7 @@ internal fun Dashboard(vm: CampusViewModel, account: AccountView, snack: Snackba
                         sample -> TextButton(onClick = vm::showLogin) { Text("去登录") }
                         account.busy -> CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
                         !account.connected -> TextButton(onClick = vm::showLogin) { Text("重新登录") }
-                        else -> FilledTonalIconButton(onClick = vm::sync,
+                        else -> FilledTonalIconButton(onClick = { request(kind, selectedTerm, true) },
                             modifier = Modifier.testTag("refresh"),
                             colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = colors.primaryContainer)) {
                             Icon(Icons.Outlined.Refresh, "立即同步", tint = colors.primary)
@@ -100,16 +119,27 @@ internal fun Dashboard(vm: CampusViewModel, account: AccountView, snack: Snackba
                     }
                 }
                 when {
-                    sample -> Notice("示例课表 · 仅供体验")
+                    sample -> Notice(if (kind == null) "示例课表 · 仅供体验" else "示例数据 · 仅供体验")
                     account.busy -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                    account.issue != null -> Notice(account.issue.message, true,
+                    account.issue != null && (kind == null || !account.connected || current == null) -> Notice(account.issue.message, true,
                         if (account.connected) "重试" else "登录", vm::sync)
                 }
-                if (table != null && table.term.source == CalendarSource.ESTIMATE && !sample) {
+                if (kind == null && table != null && table.term.source == CalendarSource.ESTIMATE && !sample) {
                     Notice("开学日期为推算值，请对照校历。", action = "校准") { calendar = true }
                 }
                 when {
-                    tab == 2 -> AccountPanel(vm, account, sample, table) { calendar = true }
+                    tab == 4 -> AccountPanel(vm, account, sample, table) { calendar = true }
+                    kind != null && current != null && selectedTerm != null -> key(kind, selectedTerm) {
+                        ReportPanel(kind, current, selectedTerm, account, sample, now,
+                            maskGrades, { maskGrades = !maskGrades }, select = { index ->
+                            if (kind == ReportKind.GRADES) gradeIndex = index else examIndex = index
+                            request(kind, choices[index], false)
+                        }, refresh = { request(kind, selectedTerm, true) })
+                    }
+                    kind != null -> Panel {
+                        Text("暂时无法确定本学期，请先同步教务数据。")
+                        TextButton(onClick = vm::sync, enabled = !account.busy) { Text("重新同步") }
+                    }
                     table == null -> Panel {
                         Text(if (account.busy) "正在同步个人课表" else "还没有本机课表",
                             fontWeight = FontWeight.Bold, fontSize = 20.sp)
@@ -127,7 +157,7 @@ internal fun Dashboard(vm: CampusViewModel, account: AccountView, snack: Snackba
                     else -> WeekPanel(table, week.coerceIn(1, table.weeks), today, { week = it },
                         { day -> date = day; tab = 0 }, { selected = it })
                 }
-                if (!sample && tab != 2 && account.updated != 0L) {
+                if (!sample && tab < 2 && account.updated != 0L) {
                     Text("上次同步  ${stamp(account.updated)}  ·  北京时间",
                         Modifier.align(Alignment.CenterHorizontally),
                         fontSize = 12.sp, color = colors.onSurfaceVariant)

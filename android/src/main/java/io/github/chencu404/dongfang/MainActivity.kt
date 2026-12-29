@@ -14,6 +14,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.chencu404.dongfang.ui.*
 import kotlinx.coroutines.flow.collectLatest
+import io.github.chencu404.dongfang.data.syncHealth
+import java.io.FileDescriptor
+import java.io.PrintWriter
 
 class MainActivity : ComponentActivity() {
     private val model: CampusViewModel by viewModels()
@@ -22,6 +25,16 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent { DongfangTheme { CampusRoot(model) } }
     }
+    // Only a privileged platform diagnostic call with this explicit argument can request the
+    // preview's status. No query, identifier, value, count, timestamp or server text is exposed.
+    override fun dump(prefix: String, fd: FileDescriptor?, writer: PrintWriter, args: Array<out String>?) {
+        if (BuildConfig.BUILD_TYPE == "preview" && args?.contains("--sync-health") == true) {
+            writer.println(prefix + model.account.value.syncHealth())
+            return
+        }
+        super.dump(prefix, fd, writer, args)
+    }
+
     override fun onStart() {
         super.onStart()
         model.resume()
@@ -57,7 +70,7 @@ internal fun CampusRoot(vm: CampusViewModel) {
 private fun StorageError(vm: CampusViewModel) {
     var clear by remember { mutableStateOf(false) }
     Column(Modifier.safeDrawingPadding().padding(24.dp), verticalArrangement = Arrangement.Center) {
-        Text("暂时无法读取本机课表", style = MaterialTheme.typography.titleLarge)
+        Text("暂时无法读取本机教务数据", style = MaterialTheme.typography.titleLarge)
         Spacer(Modifier.height(12.dp))
         Text("请先解锁设备，然后重试。如果设备密钥已失效，可以清除本机记录后重新登录。")
         Spacer(Modifier.height(16.dp))

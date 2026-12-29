@@ -101,7 +101,7 @@ internal fun LoginScreen(vm: CampusViewModel, account: AccountView) {
                     Text(if (relogin) "重新登录" else "教务登录",
                         fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(5.dp))
-                    Text(if (relogin) "使用学号 ${account.masked} 继续同步" else "使用学校教务账号，同步个人课表",
+                    Text(if (relogin) "使用原账号 ${account.masked} 继续同步" else "同步个人课表、成绩与考试安排",
                         fontSize = 14.sp, color = colors.onSurfaceVariant, lineHeight = 21.sp)
                     Spacer(Modifier.height(18.dp))
                     val boxColors = OutlinedTextFieldDefaults.colors(
@@ -163,7 +163,7 @@ internal fun LoginScreen(vm: CampusViewModel, account: AccountView) {
                     }
                     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("自动同步课表", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            Text("自动同步教务数据", fontSize = 15.sp, fontWeight = FontWeight.Medium)
                             Text("登录有效时定期更新", color = colors.onSurfaceVariant, fontSize = 12.sp)
                         }
                         Switch(checked = automatic, onCheckedChange = { automatic = it },
@@ -175,9 +175,11 @@ internal fun LoginScreen(vm: CampusViewModel, account: AccountView) {
                         if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                         Text(when {
                             account.stage == Stage.SYNC -> "  正在获取课表…"
+                            account.stage == Stage.GRADES -> "  正在查询成绩…"
+                            account.stage == Stage.EXAMS -> "  正在查询考试…"
                             vm.updatingCode -> "  更新验证码…"
                             vm.sending -> "  正在登录…"
-                            else -> "登录并同步课表"
+                            else -> "登录并同步"
                         }, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         if (!busy) {
                             Spacer(Modifier.width(8.dp))
@@ -214,8 +216,8 @@ internal fun LoginHelp(close: () -> Unit) {
     AlertDialog(onDismissRequest = close, title = { Text("登录帮助") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("使用黑龙江东方学院教务系统的学号和密码。忘记密码、需要短信确认或账号受限时，请在学校官方入口处理。")
-            Text("东方课表是独立第三方应用。登录信息通过 HTTPS 直接发送至 jw.hljeu.edu.cn，不会保存密码。课表和会话加密存放在本机，退出后清除。")
-            Text("登录成功后立即同步一次。开启自动同步后，每隔约 6 小时尝试更新，实际时间由系统安排。登录过期时可继续离线查看课表。")
+            Text("东方课表是独立第三方应用。登录信息通过 HTTPS 直接发送至 jw.hljeu.edu.cn，不会保存密码。课表、成绩、考试与会话加密存放在本机，退出后清除。")
+            Text("登录成功后立即同步课表和本学期成绩、考试安排。开启自动同步后，每隔约 6 小时尝试更新，实际时间由系统安排。登录过期时可继续离线查看已同步数据。")
             if (error) Text("未找到浏览器，请手动访问 jw.hljeu.edu.cn。", color = colors.error)
         }
     }, confirmButton = { TextButton(onClick = close) { Text("知道了") } },

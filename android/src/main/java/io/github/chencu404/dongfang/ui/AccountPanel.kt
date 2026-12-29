@@ -39,7 +39,7 @@ internal fun AccountPanel(vm: CampusViewModel, account: AccountView, sample: Boo
         Button(onClick = { if (sample || !account.connected) vm.showLogin() else vm.sync() },
             modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = ButtonShape, enabled = !account.busy) {
             Text(when {
-                sample -> "登录并同步我的课表"
+                sample -> "登录并同步教务数据"
                 !account.connected -> "重新登录"
                 account.busy -> "正在同步…"
                 else -> "立即同步"
@@ -50,15 +50,26 @@ internal fun AccountPanel(vm: CampusViewModel, account: AccountView, sample: Boo
         Panel {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.weight(1f)) {
-                    Text("自动同步课表", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-                    Text("有网络时约每 6 小时一次，打开应用时也会检查。",
+                    Text("自动同步教务数据", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                    Text("课表、本学期成绩和考试约每 6 小时更新，打开应用时也会检查。",
                         color = colors.onSurfaceVariant, fontSize = 13.sp, lineHeight = 20.sp)
                 }
                 Switch(checked = account.automatic, onCheckedChange = { vm.automatic(it) },
                     enabled = !account.busy && account.connected)
             }
             HorizontalDivider(Modifier.padding(vertical = 12.dp), color = colors.outlineVariant)
-            Text("上次成功　${stamp(account.updated)}", fontSize = 14.sp)
+            Text("课表　${stamp(account.updated)}", fontSize = 14.sp)
+            for (kind in ReportKind.entries) {
+                val report = account.report(kind)
+                val status = when {
+                    report?.issue != null && report.updated > 0 -> " · 显示缓存"
+                    report?.issue != null -> " · 查询失败"
+                    report != null && report.updated > 0 && report.empty -> " · 暂无记录"
+                    else -> ""
+                }
+                Text("${kind.title}　${stamp(report?.updated ?: 0L)}$status", fontSize = 14.sp,
+                    color = if (report?.issue != null) colors.error else colors.onSurface)
+            }
             if (account.issue != null && account.attempted > 0) {
                 Text("上次尝试　${stamp(account.attempted)}", fontSize = 14.sp)
             }
@@ -81,12 +92,12 @@ internal fun AccountPanel(vm: CampusViewModel, account: AccountView, sample: Boo
     }
     Panel {
         Text("数据与隐私", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-        Text("仅与学校教务系统通信。密码不保存，会话和个人课表加密存放在本机。退出后本机记录将清除。",
+        Text("仅与学校教务系统通信。密码不保存，会话、个人课表、成绩和考试加密存放在本机。退出后本机记录将清除。",
             Modifier.padding(top = 8.dp), color = colors.onSurfaceVariant, fontSize = 13.sp, lineHeight = 21.sp)
         TextButton(onClick = { help = true }) { Text("登录帮助") }
         if (!sample) OutlinedButton(onClick = { logout = true }, shape = ButtonShape,
             enabled = !account.busy, modifier = Modifier.fillMaxWidth()) {
-            Text("退出并清除本机课表", color = colors.error)
+            Text("退出并清除本机数据", color = colors.error)
         }
     }
     if (logout) SignOutDialog({ logout = false }) { vm.logout(); logout = false }
@@ -96,7 +107,7 @@ internal fun AccountPanel(vm: CampusViewModel, account: AccountView, sample: Boo
 @Composable
 internal fun SignOutDialog(close: () -> Unit, confirm: () -> Unit) {
     AlertDialog(onDismissRequest = close, title = { Text("清除本机记录？") }, text = {
-        Text("本机的登录状态、离线课表和校准日期将被清除。学校教务系统内的数据不受影响。")
+        Text("本机登录状态、课表、成绩、考试和校准日期将被清除。学校教务系统内的数据不受影响。")
     }, dismissButton = { TextButton(onClick = close) { Text("取消") } },
         confirmButton = { TextButton(onClick = confirm) { Text("确认清除", color = colors.error) } })
 }

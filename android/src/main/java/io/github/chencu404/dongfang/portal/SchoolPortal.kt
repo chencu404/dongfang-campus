@@ -1,6 +1,8 @@
 package io.github.chencu404.dongfang.portal
 
 import io.github.chencu404.dongfang.model.Problem
+import io.github.chencu404.dongfang.model.ReportKind
+import io.github.chencu404.dongfang.model.StudyTerm
 import io.github.chencu404.dongfang.model.Term
 import io.github.chencu404.dongfang.model.Timetable
 import io.github.chencu404.dongfang.model.reject
@@ -18,7 +20,11 @@ private const val LOGIN = "xtgl/login_slogin.html"
 private const val TABLE_PAGE = "kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default"
 
 @Serializable
-internal class Session(val cookies: List<SessionCookie>, val homeTerm: Term? = null) {
+internal class Session(
+    val cookies: List<SessionCookie>,
+    val homeTerm: Term? = null,
+    val routes: StudentRoutes? = null
+) {
     init { require(cookies.isNotEmpty()) }
     override fun toString() = "Session(<redacted>)"
 }
@@ -28,6 +34,7 @@ internal class Download(val timetable: Timetable, val session: Session)
 internal interface CampusPortal {
     suspend fun login(student: String, password: CharArray, captcha: String): Session
     suspend fun download(student: String, session: Session): Download
+    suspend fun report(student: String, session: Session, kind: ReportKind, term: StudyTerm): ReportDownload
     val challenge: ByteArray?
     suspend fun refreshChallenge()
     fun abandon()
@@ -119,7 +126,7 @@ internal class SchoolPortal(
             }
             val cookies = state.wire.snapshot()
             if (cookies.isEmpty()) reject(Problem.LOGIN)
-            return Session(cookies, ScheduleParser.calendarTerm(doc))
+            return Session(cookies, ScheduleParser.calendarTerm(doc), StudentRoutes.fromPage(response.text))
         } finally {
             password.fill('\u0000')
         }
@@ -142,6 +149,14 @@ internal class SchoolPortal(
         val timetable = ScheduleParser.parse(reply.text, selected, student)
         val cookies = wire.snapshot()
         if (cookies.isEmpty()) reject(Problem.EXPIRED)
-        return Download(timetable, Session(cookies, session.homeTerm?.takeIf { it.sameAs(selected.term) }))
+        return Download(timetable, Session(cookies, selected.term, session.routes))
+    }
+
+    override suspend fun report(
+        student: String, session: Session, kind: ReportKind, term: StudyTerm
+    ): ReportDownload {
+        val wire = Transport(base, session.cookies, http)
+        if (wire.snapshot().isEmpty()) reject(Problem.EXPIRED)
+        return ReportClient(wire).fetch(student, session, kind, term)
     }
 }

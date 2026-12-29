@@ -107,7 +107,8 @@ internal class Transport(
         form: FormBody? = null,
         referer: String? = null,
         ajax: Boolean = false,
-        limit: Long = 2L * 1024 * 1024
+        limit: Long = 2L * 1024 * 1024,
+        forbidden: Problem = Problem.SECOND_FACTOR
     ): Reply {
         var url = checked(base.resolve(path))
         var body = form
@@ -132,7 +133,7 @@ internal class Transport(
                     body = null
                 }
                 401 -> reject(Problem.EXPIRED)
-                403 -> reject(Problem.SECOND_FACTOR)
+                403 -> reject(forbidden)
                 429 -> reject(Problem.BUSY)
                 else -> reject(Problem.SERVER)
             }

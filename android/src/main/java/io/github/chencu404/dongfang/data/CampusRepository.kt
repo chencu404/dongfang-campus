@@ -1,9 +1,6 @@
 package io.github.chencu404.dongfang.data
 
-import io.github.chencu404.dongfang.model.Problem
-import io.github.chencu404.dongfang.model.Timetable
-import io.github.chencu404.dongfang.model.problem
-import io.github.chencu404.dongfang.model.reject
+import io.github.chencu404.dongfang.model.*
 import io.github.chencu404.dongfang.portal.CampusPortal
 import io.github.chencu404.dongfang.portal.Session
 import java.time.LocalDate
@@ -24,8 +21,11 @@ internal data class Record(
     val table: Timetable? = null,
     val updated: Long = 0,
     val attempted: Long = 0,
-    val issue: Problem? = null
+    val issue: Problem? = null,
+    val reports: List<Report> = emptyList(),
+    val activeTerm: StudyTerm? = null
 ) {
+    val currentTerm get() = activeTerm ?: table?.term?.studyTerm ?: session?.homeTerm?.studyTerm
     override fun toString() = "Record(<redacted>)"
 }
 
@@ -35,7 +35,7 @@ internal interface Vault {
     fun clear()
 }
 
-internal enum class Stage { IDLE, LOGIN, SYNC }
+internal enum class Stage { IDLE, LOGIN, SYNC, GRADES, EXAMS }
 
 internal data class AccountView(
     val loaded: Boolean = false,
@@ -47,10 +47,15 @@ internal data class AccountView(
     val updated: Long = 0,
     val attempted: Long = 0,
     val issue: Problem? = null,
+    val currentTerm: StudyTerm? = null,
+    val reports: List<Report> = emptyList(),
     val stage: Stage = Stage.IDLE
 ) {
     val periodic get() = connected && automatic
     val busy get() = stage != Stage.IDLE
+    fun report(kind: ReportKind, term: StudyTerm? = currentTerm) = reports.forTerm(kind, term)
+    val incomplete get() = ReportKind.entries.any { report(it)?.updated == null || report(it)?.issue != null }
+    override fun toString() = "AccountView(<redacted>)"
 }
 
 internal class CampusRepository(
@@ -79,6 +84,8 @@ internal class CampusRepository(
             updated = user.updated,
             attempted = user.attempted,
             issue = user.issue,
+            currentTerm = user.currentTerm,
+            reports = user.reports,
             stage = stage
         )
     }
@@ -127,8 +134,8 @@ internal class CampusRepository(
                     publish(Stage.LOGIN)
                     try {
                         val session = portal.login(student, password, captcha)
-                        val user = Record(student, session, automatic, table = previous?.table,
-                            updated = previous?.updated ?: 0L)
+                        val user = previous?.copy(session = session, automatic = automatic,
+                            attempted = 0, issue = null) ?: Record(student, session, automatic)
                         persist(user)
                         syncLocked(user)
                     } finally {
@@ -152,8 +159,12 @@ internal class CampusRepository(
             if (completedSync != generation) return@withLock user.issue
             val delta = now() - user.attempted
             // An offline launch should not postpone a later online refresh for the full half hour.
-            val spacing = if (user.issue == Problem.NETWORK) 60_000L else 1_800_000L
-            if (!manual && user.attempted > 0 && delta >= -120_000L && delta < spacing) {
+            val networkFailure = user.issue == Problem.NETWORK || user.reports.any {
+                it.term == user.currentTerm && it.issue == Problem.NETWORK
+            }
+            val spacing = if (networkFailure) 60_000L else 1_800_000L
+            val migrating = user.reports.isEmpty() && user.issue == null && user.currentTerm != null
+            if (!manual && !migrating && user.attempted > 0 && delta >= -120_000L && delta < spacing) {
                 return@withLock user.issue
             }
             try {
@@ -166,7 +177,72 @@ internal class CampusRepository(
 
     private suspend fun syncLocked(user: Record): Problem? {
         publish(Stage.SYNC)
-        return downloadAndStore(user).also { completedSync++ }
+        var firstIssue = downloadAndStore(user)
+        val term = record?.currentTerm
+        if (term != null && !shouldStop(firstIssue)) {
+            for (kind in ReportKind.entries) {
+                val current = record ?: break
+                if (current.session == null) break
+                val issue = fetchReport(current, kind, term)
+                firstIssue = firstIssue ?: issue
+                if (shouldStop(issue)) break
+            }
+        }
+        completedSync++
+        return firstIssue
+    }
+
+    private fun shouldStop(issue: Problem?) = issue?.invalidatesSession == true ||
+        issue == Problem.NETWORK || issue == Problem.TLS || issue == Problem.BUSY
+
+    /** Explicit semester selection and per-page refresh share the same session lock as the worker. */
+    suspend fun syncReport(kind: ReportKind, term: StudyTerm, refresh: Boolean): Problem? = withContext(io) {
+        val before = state.value.report(kind, term)
+        lock.withLock {
+            load()
+            val user = record ?: return@withLock Problem.EXPIRED
+            if (user.session == null) return@withLock Problem.EXPIRED
+            if (user.currentTerm?.choices()?.contains(term) != true) return@withLock Problem.CALENDAR
+            val existing = user.reports.forTerm(kind, term)
+            if (existing != before || (!refresh && existing?.updated != null && existing.updated > 0)) {
+                return@withLock existing?.issue
+            }
+            try {
+                fetchReport(user, kind, term)
+            } finally {
+                publish()
+            }
+        }
+    }
+
+    private suspend fun fetchReport(user: Record, kind: ReportKind, term: StudyTerm): Problem? {
+        val session = user.session ?: return Problem.EXPIRED
+        val previous = user.reports.forTerm(kind, term)
+        publish(if (kind == ReportKind.GRADES) Stage.GRADES else Stage.EXAMS)
+        val other = user.reports.filterNot { it.kind == kind && it.term == term }
+        fun store(result: Report, newSession: Session?) {
+            // Bound disk use while retaining both kinds for the most recent twelve semesters.
+            val all = (other + result).filter { it.term in (user.currentTerm ?: term).choices() }
+            persist(user.copy(session = newSession, reports = all,
+                issue = if (newSession == null) result.issue else user.issue))
+        }
+        val download = try {
+            portal.report(user.student, session, kind, term).also {
+                if (it.report.kind != kind || it.report.term != term) reject(Problem.TERM_MISMATCH)
+            }
+        } catch (failure: Exception) {
+            val issue = failure.problem()
+            val kept = (previous ?: Report(kind, term)).copy(issue = issue, attempted = now())
+            store(kept, if (issue.invalidatesSession) null else session)
+            return issue
+        }
+        val finished = now()
+        if (download.report.empty && previous != null && !previous.empty) {
+            store(previous.copy(issue = Problem.REPORT_EMPTY, attempted = finished), download.session)
+            return Problem.REPORT_EMPTY
+        }
+        store(download.report.copy(updated = finished, attempted = finished, issue = null), download.session)
+        return null
     }
 
     private suspend fun downloadAndStore(user: Record): Problem? {
@@ -184,12 +260,13 @@ internal class CampusRepository(
 
         val table = download.timetable.preservingCalendar(user.table)
         if (table.courses.isEmpty() && !user.table?.courses.isNullOrEmpty()) {
-            persist(user.copy(session = download.session, attempted = now(), issue = Problem.EMPTY))
+            persist(user.copy(session = download.session, attempted = now(), issue = Problem.EMPTY,
+                activeTerm = table.term.studyTerm))
             return Problem.EMPTY
         }
         val finished = now()
         persist(user.copy(session = download.session, table = table, updated = finished,
-            attempted = finished, issue = null))
+            attempted = finished, issue = null, activeTerm = table.term.studyTerm))
         return null
     }
 

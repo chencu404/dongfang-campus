@@ -23,6 +23,8 @@ import org.junit.runner.RunWith
 private class Fixture : CampusPortal, Vault {
     @Volatile var reads = 0
     @Volatile var signIns = 0
+    @Volatile var reportReads = 0
+    @Volatile var restricted = false
     @Volatile var expired = false
     @Volatile var stored: Record? = null
     override val challenge: ByteArray? = null
@@ -35,6 +37,14 @@ private class Fixture : CampusPortal, Vault {
         reads++
         if (expired) reject(Problem.EXPIRED)
         return Download(example(LocalDate.now(beijing)), session)
+    }
+    override suspend fun report(
+        student: String, session: Session, kind: ReportKind, term: StudyTerm
+    ): ReportDownload {
+        reportReads++
+        if (restricted && kind == ReportKind.GRADES) reject(Problem.RESTRICTED)
+        val today = LocalDate.now(beijing)
+        return ReportDownload(exampleReport(kind, example(today).term.studyTerm, term, today), session)
     }
     override suspend fun refreshChallenge() {}
     override fun abandon() {}
@@ -64,8 +74,10 @@ class NativeFlowTest {
     private fun signIn() {
         ui.onNodeWithTag("student").performTextInput("fixture1234")
         ui.onNodeWithTag("password").performTextInput("mock-only")
-        click("submit")
-        until { repo.state.value.table != null && !vm.sending }
+        // IME insets can still be moving on a cold boot. Exercise the real keyboard Done action.
+        ui.onNodeWithTag("password").performImeAction()
+        until { (repo.state.value.table != null || vm.loginError != null) && !vm.sending }
+        assertNull(vm.loginError)
         ui.onNodeWithText("今日安排").assertExists()
         assertEquals(1, source.reads)
         assertEquals(1, source.signIns)
@@ -105,13 +117,13 @@ class NativeFlowTest {
     @Test fun nativeLoginSyncToggleAndSignOut() {
         signIn()
         assertTrue(repo.state.value.periodic)
-        ui.onNodeWithTag("tab2").performClick()
+        ui.onNodeWithTag("tab4").performClick()
         ui.onNodeWithText("学号 •••• 1234").assertExists()
         ui.onNode(isToggleable()).performScrollTo().performClick()
         until { !repo.state.value.periodic }
         ui.onNodeWithText("立即同步").performScrollTo().performClick()
         until { source.reads == 2 && !repo.state.value.busy }
-        ui.onNodeWithText("退出并清除本机课表").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+        ui.onNodeWithText("退出并清除本机数据").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
         ui.onNodeWithText("确认清除").performClick()
         until { repo.state.value.masked == null }
         ui.onNodeWithTag("student").assertExists()
@@ -134,5 +146,77 @@ class NativeFlowTest {
         assertNull(source.stored?.session)
         assertEquals(1, source.signIns)
         assertEquals(2, source.reads)
+    }
+
+    @Test fun inspectGradesSearchAndKeepPrivacyWhileSwitchingTerms() {
+        signIn()
+        assertEquals(2, source.reportReads)
+        ui.onNodeWithTag("tab2").performClick()
+        ui.onNodeWithText("成绩查询").assertIsDisplayed()
+        ui.onNodeWithText("92").assertExists()
+        click("maskGrades")
+        ui.onNodeWithText("92").assertDoesNotExist()
+        ui.onNodeWithTag("tab3").performClick()
+        ui.onNodeWithTag("tab2").performClick()
+        ui.onNodeWithText("92").assertDoesNotExist()
+        click("termPicker")
+        ui.onNodeWithTag("term1").performClick()
+        until { source.reportReads == 3 && !repo.state.value.busy }
+        ui.onNodeWithText("程序设计").assertExists()
+        ui.onNodeWithText("88").assertDoesNotExist()
+        click("maskGrades")
+        ui.onNodeWithText("88").assertExists()
+        ui.onNodeWithTag("gradeSearch").performTextInput("CS101")
+        ui.onNodeWithTag("gradeSearch").performImeAction()
+        ui.onNodeWithText("计算机导论").assertDoesNotExist()
+        click("grade0")
+        ui.onNodeWithText("课程号").assertExists()
+        ui.onNodeWithText("关闭").performClick()
+        click("termPicker")
+        ui.onNodeWithTag("term0").performClick()
+        ui.onNodeWithText("92").assertExists()
+        assertEquals(3, source.reportReads)
+    }
+
+    @Test fun examDetailsSeatUnknownAndPastEntries() {
+        signIn()
+        ui.onNodeWithTag("tab3").performClick()
+        ui.onNodeWithText("考试安排").assertIsDisplayed()
+        ui.onNodeWithText("明天").assertExists()
+        click("nextExam")
+        ui.onNodeWithText("座位号").assertExists()
+        ui.onNodeWithText("18").assertExists()
+        ui.onNodeWithText("关闭").performClick()
+        ui.onNodeWithText("待教务处通知").assertExists()
+        ui.onNodeWithTag("past0").assertDoesNotExist()
+        click("togglePast")
+        ui.onNodeWithTag("past0").assertExists()
+        assertEquals(2, source.reportReads)
+        assertEquals(1, source.signIns)
+    }
+
+    @Test fun explicitButtonSubmitsExactlyOnce() {
+        ui.onNodeWithTag("student").performTextInput("fixture1234")
+        ui.onNodeWithTag("password").performTextInput("mock-only")
+        ui.onNodeWithTag("submit").performScrollTo().assertIsEnabled()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        until { repo.state.value.table != null && !vm.sending }
+        assertEquals(1, source.signIns)
+        assertEquals(2, source.reportReads)
+    }
+
+    @Test fun modulePermissionDoesNotDisableTheOtherTwoPages() {
+        source.restricted = true
+        signIn()
+        ui.onNodeWithTag("tab2").performClick()
+        ui.onNodeWithText(Problem.RESTRICTED.message).assertExists()
+        ui.onNodeWithTag("tab3").performClick()
+        ui.onNodeWithTag("nextExam").assertExists()
+        assertTrue(repo.state.value.connected)
+        source.restricted = false
+        ui.onNodeWithTag("tab2").performClick()
+        until { repo.state.value.report(ReportKind.GRADES)?.issue == null && !repo.state.value.busy }
+        ui.onNodeWithText("92").assertExists()
+        assertEquals(1, source.signIns)
     }
 }

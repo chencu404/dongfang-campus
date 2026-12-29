@@ -8,6 +8,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.chencu404.dongfang.data.CampusRepository
 import io.github.chencu404.dongfang.model.Problem
+import io.github.chencu404.dongfang.model.ReportKind
+import io.github.chencu404.dongfang.model.StudyTerm
 import io.github.chencu404.dongfang.model.problem
 import java.time.LocalDate
 import kotlinx.coroutines.channels.Channel
@@ -73,7 +75,8 @@ internal class CampusViewModel(application: Application, private val repo: Campu
                 repo.signIn(id.trim(), password, captcha.trim(), automatic)
                 loggingIn = false
                 challenge = null
-                if (account.value.issue == null) messages.send("课表同步完成")
+                if (account.value.issue == null) messages.send(if (account.value.incomplete)
+                    "课表已同步，请查看成绩和考试页的提示" else "课表、成绩和考试已同步")
             } catch (e: Exception) {
                 loginError = e.problem()
                 challenge = repo.challenge
@@ -114,7 +117,21 @@ internal class CampusViewModel(application: Application, private val repo: Campu
         if (!account.value.connected) return showLogin()
         if (!account.value.busy) action {
             val problem = repo.sync(manual = true)
-            if (problem == null) messages.send("已同步最新课表")
+            if (problem == null) messages.send("教务数据已同步")
+            else if (account.value.issue == null) messages.send("部分数据未更新，请查看成绩或考试页")
+        }
+    }
+
+    fun syncReport(kind: ReportKind, term: StudyTerm, refresh: Boolean = true) {
+        if (account.value.busy) return
+        if (!account.value.connected) {
+            if (refresh) showLogin()
+            return
+        }
+        action {
+            val issue = repo.syncReport(kind, term, refresh)
+            if (refresh && issue == null) messages.send("${kind.title}已更新")
+            if (issue == Problem.CALENDAR) messages.send(issue.message)
         }
     }
 

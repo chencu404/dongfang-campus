@@ -28,6 +28,9 @@ private class MemoryVault : Vault {
 private class TestPortal : CampusPortal {
     var authentications = 0
     var reads = 0
+    val reportReads = mutableListOf<Pair<ReportKind, StudyTerm>>()
+    var reportError: Pair<ReportKind, Problem>? = null
+    var emptyReports = false
     var failure: Exception? = null
     var sample = example(LocalDate.parse("2026-10-20"))
     override val challenge = null
@@ -40,6 +43,19 @@ private class TestPortal : CampusPortal {
         delay(50)
         failure?.let { throw it }
         return Download(sample, session)
+    }
+    override suspend fun report(
+        student: String, session: Session, kind: ReportKind, term: StudyTerm
+    ): ReportDownload {
+        reportReads += kind to term
+        delay(10)
+        reportError?.takeIf { it.first == kind }?.let { reject(it.second) }
+        val report = when {
+            emptyReports -> Report(kind, term)
+            kind == ReportKind.GRADES -> Report(kind, term, grades = listOf(Grade("课程-${term.key}", "优秀")))
+            else -> Report(kind, term, exams = listOf(Exam("考试-${term.key}", "2027-01-01 09:00-10:30")))
+        }
+        return ReportDownload(report, session)
     }
     override suspend fun refreshChallenge() {}
     override fun abandon() {}
@@ -179,5 +195,103 @@ class CampusRepositoryTest {
         repo.sync(true)
         assertNotNull(repo.state.value.table)
         assertEquals(1, portal.authentications)
+    }
+
+    @Test fun upgradeReadsVersionTwoCacheWithoutPasswordAndBackfillsBothReports() = runTest(dispatcher) {
+        enter()
+        val old = checkNotNull(vault.read()).copy(reports = emptyList(), activeTerm = null)
+        vault.write(old)
+        assertFalse(vault.bytes!!.contains("reports"))
+        val upgraded = newRepo()
+        upgraded.initialize()
+        assertEquals(old.table, upgraded.state.value.table)
+        assertTrue(upgraded.state.value.connected)
+        portal.reportReads.clear()
+        assertNull(upgraded.sync())
+        assertEquals(1, portal.authentications)
+        assertEquals(2, portal.reportReads.size)
+        assertEquals(listOf(ReportKind.GRADES, ReportKind.EXAMS), portal.reportReads.map { it.first })
+        val reread = newRepo()
+        reread.initialize()
+        assertEquals("优秀", reread.state.value.report(ReportKind.GRADES)!!.grades.single().score)
+        assertEquals(1, reread.state.value.report(ReportKind.EXAMS)!!.exams.size)
+        assertFalse(vault.bytes!!.contains("test-private-value"))
+    }
+
+    @Test fun reportFailureAndSubsequentBlankResponseKeepGradesWithoutBlockingExams() = runTest(dispatcher) {
+        enter()
+        val grade = checkNotNull(repo.state.value.report(ReportKind.GRADES))
+        val oldTime = now
+        now += 2500
+        portal.reportError = ReportKind.GRADES to Problem.RESTRICTED
+        assertEquals(Problem.RESTRICTED, repo.sync(true))
+        val state = repo.state.value
+        assertTrue(state.connected)
+        assertNull(state.issue)
+        assertEquals(oldTime, state.report(ReportKind.GRADES)!!.updated)
+        assertEquals(grade.grades, state.report(ReportKind.GRADES)!!.grades)
+        assertEquals(Problem.RESTRICTED, state.report(ReportKind.GRADES)!!.issue)
+        assertEquals(now, state.report(ReportKind.EXAMS)!!.updated)
+        portal.reportError = null
+        portal.emptyReports = true
+        val term = grade.term
+        assertEquals(Problem.REPORT_EMPTY, repo.syncReport(ReportKind.GRADES, term, true))
+        assertEquals(grade.grades, repo.state.value.report(ReportKind.GRADES)!!.grades)
+        assertNull(repo.syncReport(ReportKind.GRADES, term.previous(), true))
+        assertTrue(repo.state.value.report(ReportKind.GRADES, term.previous())!!.empty)
+    }
+
+    @Test fun historyIsIsolatedAndManualRefreshWorksWhenPeriodicSyncIsDisabled() = runTest(dispatcher) {
+        enter(false)
+        val original = checkNotNull(repo.state.value.report(ReportKind.GRADES))
+        val past = original.term.previous()
+        portal.reportReads.clear()
+        now += 42_000_000
+        repo.sync()
+        assertTrue(portal.reportReads.isEmpty())
+        assertNull(repo.syncReport(ReportKind.GRADES, past, false))
+        assertEquals(original, repo.state.value.report(ReportKind.GRADES))
+        assertEquals("课程-${past.key}", repo.state.value.report(ReportKind.GRADES, past)!!.grades.single().name)
+        repo.syncReport(ReportKind.GRADES, past, false)
+        assertEquals(1, portal.reportReads.size)
+        repo.syncReport(ReportKind.GRADES, past, true)
+        assertEquals(2, portal.reportReads.size)
+        assertEquals(Problem.CALENDAR, repo.syncReport(ReportKind.EXAMS, StudyTerm(2098, 2), true))
+        assertEquals(2, portal.reportReads.size)
+        repo.logout()
+        assertTrue(repo.state.value.reports.isEmpty())
+        assertNull(vault.read())
+    }
+
+    @Test fun expiredReportStopsRequestsAndClearsOnlySession() = runTest(dispatcher) {
+        enter()
+        val cached = repo.state.value
+        portal.reportError = ReportKind.GRADES to Problem.EXPIRED
+        portal.reportReads.clear()
+        now += 1_800_000
+        assertEquals(Problem.EXPIRED, repo.sync())
+        assertEquals(1, portal.reportReads.size)
+        assertFalse(repo.state.value.connected)
+        assertNull(vault.read()!!.session)
+        assertEquals(cached.report(ReportKind.EXAMS), repo.state.value.report(ReportKind.EXAMS))
+        assertEquals(cached.table, repo.state.value.table)
+        assertEquals(Problem.EXPIRED, repo.sync())
+        assertEquals(1, portal.authentications)
+        portal.reportError = null
+        enter()
+        assertNull(repo.state.value.report(ReportKind.GRADES)!!.issue)
+    }
+
+    @Test fun previewHealthCheckOnlyContainsFixedTechnicalCodes() = runTest(dispatcher) {
+        enter()
+        assertEquals("CampusSync READY timetable=OK grades=OK exams=OK", repo.state.value.syncHealth())
+        portal.reportError = ReportKind.EXAMS to Problem.RESTRICTED
+        repo.sync(true)
+        assertEquals("CampusSync READY timetable=OK grades=OK exams=RESTRICTED", repo.state.value.syncHealth())
+        repo.logout()
+        portal.emptyReports = true
+        portal.reportError = null
+        enter()
+        assertEquals("CampusSync READY timetable=OK grades=EMPTY exams=EMPTY", repo.state.value.syncHealth())
     }
 }
