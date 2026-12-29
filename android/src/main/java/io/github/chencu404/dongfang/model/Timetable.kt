@@ -118,13 +118,24 @@ data class Timetable(val term: Term, val courses: List<Course>) {
             .sortedWith(compareBy({ it.begin }, { it.end }, { it.name }))
     }
 
-    fun focus(today: LocalDate): LocalDate {
+    /** Weeks that can be opened. Exams may fall before the first or after the last teaching week. */
+    fun span(examDays: List<LocalDate> = emptyList()): IntRange {
+        val extra = examDays.map(term::week)
+        return minOf(1, extra.minOrNull() ?: 1)..maxOf(weeks, extra.maxOrNull() ?: weeks)
+    }
+
+    fun weekLabel(week: Int) = when {
+        week < 1 -> "开学前"
+        week > weeks -> "教学周已结束"
+        else -> "第 $week 周"
+    }
+
+    fun focus(today: LocalDate, examDays: List<LocalDate> = emptyList()): LocalDate {
+        val busy = (courses.flatMap { c -> c.weeks.map { term.date(it, c.day) } } + examDays).groupBy(term::week)
         val current = term.week(today)
-        if (courses.isEmpty() || courses.any { current in it.weeks }) return today
-        val all = courses.flatMap { it.weeks }.distinct().sorted()
-        val week = all.firstOrNull { it > current } ?: all.last()
-        val day = courses.filter { week in it.weeks }.minOf { it.day }
-        return term.date(week, day)
+        if (busy.isEmpty() || current in busy) return today
+        val week = busy.keys.filter { it > current }.minOrNull() ?: busy.keys.max()
+        return busy.getValue(week).min()
     }
 
     fun preservingCalendar(previous: Timetable?): Timetable {

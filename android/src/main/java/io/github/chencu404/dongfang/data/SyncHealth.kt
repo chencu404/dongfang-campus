@@ -19,7 +19,7 @@ internal fun AccountView.syncHealth(): String {
         !connected -> "OFFLINE"
         else -> "READY"
     }
-    val schedule = issue?.name ?: if (updated > 0L) "OK" else "PENDING"
+    val schedule = issue?.name ?: if (pending != null) "REDUCED" else if (updated > 0L) "OK" else "PENDING"
     val grades = state(report(ReportKind.GRADES))
     val exams = state(report(ReportKind.EXAMS))
     return "CampusSync $lifecycle timetable=$schedule grades=$grades exams=$exams"

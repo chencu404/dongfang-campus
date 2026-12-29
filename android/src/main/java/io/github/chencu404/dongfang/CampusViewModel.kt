@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.chencu404.dongfang.data.CampusRepository
+import io.github.chencu404.dongfang.model.Pending
 import io.github.chencu404.dongfang.model.Problem
 import io.github.chencu404.dongfang.model.ReportKind
 import io.github.chencu404.dongfang.model.StudyTerm
@@ -75,7 +76,8 @@ internal class CampusViewModel(application: Application, private val repo: Campu
                 repo.signIn(id.trim(), password, captcha.trim(), automatic)
                 loggingIn = false
                 challenge = null
-                if (account.value.issue == null) messages.send(if (account.value.incomplete)
+                if (account.value.pending != null) messages.send("成绩和考试已同步，课表变动请先核对")
+                else if (account.value.issue == null) messages.send(if (account.value.incomplete)
                     "课表已同步，请查看成绩和考试页的提示" else "课表、成绩和考试已同步")
             } catch (e: Exception) {
                 loginError = e.problem()
@@ -117,7 +119,11 @@ internal class CampusViewModel(application: Application, private val repo: Campu
         if (!account.value.connected) return showLogin()
         if (!account.value.busy) action {
             val problem = repo.sync(manual = true)
+            val pending = account.value.pending
             if (problem == null) messages.send("教务数据已同步")
+            else if (problem == Problem.REDUCED) {
+                if (pending?.declined == true) messages.send("学校返回的课程仍然较少，继续使用旧课表")
+            }
             else if (account.value.issue == null) messages.send("部分数据未更新，请查看成绩或考试页")
         }
     }
@@ -144,6 +150,16 @@ internal class CampusViewModel(application: Application, private val repo: Campu
         repo.adjustStart(day)
         messages.send("第一教学周已更新")
     }
+
+    fun decide(reviewed: Pending, accept: Boolean) = action {
+        messages.send(when {
+            !repo.resolvePending(reviewed, accept) -> "教务结果已更新，请重新核对"
+            accept -> "已换成新课表"
+            else -> "已保留旧课表，可在「我的」重新核对"
+        })
+    }
+
+    fun changesSeen(until: Long) = action { repo.markChangesSeen(until) }
 
     fun logout() = action {
         repo.logout()

@@ -27,6 +27,8 @@ private class Fixture : CampusPortal, Vault {
     @Volatile var restricted = false
     @Volatile var expired = false
     @Volatile var stored: Record? = null
+    @Volatile var exams: List<Exam>? = null
+    @Volatile var edit: (List<Course>) -> List<Course> = { it }
     override val challenge: ByteArray? = null
     override suspend fun login(student: String, password: CharArray, captcha: String): Session {
         signIns++
@@ -36,7 +38,8 @@ private class Fixture : CampusPortal, Vault {
     override suspend fun download(student: String, session: Session): Download {
         reads++
         if (expired) reject(Problem.EXPIRED)
-        return Download(example(LocalDate.now(beijing)), session)
+        val table = example(LocalDate.now(beijing))
+        return Download(table.copy(courses = edit(table.courses)), session)
     }
     override suspend fun report(
         student: String, session: Session, kind: ReportKind, term: StudyTerm
@@ -44,6 +47,8 @@ private class Fixture : CampusPortal, Vault {
         reportReads++
         if (restricted && kind == ReportKind.GRADES) reject(Problem.RESTRICTED)
         val today = LocalDate.now(beijing)
+        val custom = exams
+        if (kind == ReportKind.EXAMS && custom != null) return ReportDownload(Report(kind, term, exams = custom), session)
         return ReportDownload(exampleReport(kind, example(today).term.studyTerm, term, today), session)
     }
     override suspend fun refreshChallenge() {}
@@ -193,6 +198,82 @@ class NativeFlowTest {
         ui.onNodeWithTag("past0").assertExists()
         assertEquals(2, source.reportReads)
         assertEquals(1, source.signIns)
+    }
+
+    @Test fun examsAppearInDayAndWeekAndStayReachableAfterTerm() {
+        val today = LocalDate.now(beijing)
+        val table = example(today)
+        val late = table.term.date(table.weeks + 2, 3)
+        source.exams = listOf(
+            Exam("测试考试甲", "$today 08:30-10:30", "主楼 A101", "31"),
+            Exam("测试考试乙", "$today 13:30-15:30", "主楼 A102", "32"),
+            Exam("测试考试丙", "另行通知"),
+            Exam("测试考试丁", "$late 09:00-11:00", "主楼 A103", "33")
+        )
+        signIn()
+        ui.onNode(hasText("主楼 A101 · 座位 31") and hasAnyAncestor(hasTestTag("plan1")), useUnmergedTree = true)
+            .assertExists()
+        ui.onAllNodesWithText("测试考试丙").assertCountEquals(0)
+        click("plan1")
+        ui.onNodeWithText("座位号").assertExists()
+        ui.onNodeWithText("关闭").performClick()
+
+        ui.onNodeWithTag("tab1").performClick()
+        val cell = "weekExam${today.dayOfWeek.value}"
+        ui.onNode(hasTestTag(cell) and hasText("2 场")).assertExists()
+        click(cell)
+        ui.onNodeWithText("当天考试 · 2 场").assertExists()
+        ui.onNodeWithText("测试考试乙").assertExists()
+        ui.onNodeWithText("关闭").performClick()
+
+        repeat(table.weeks + 2 - table.term.week(today)) {
+            ui.onNodeWithContentDescription("下一周").performClick()
+        }
+        ui.onNodeWithText("教学周已结束").assertExists()
+        ui.onNodeWithContentDescription("下一周").assertIsNotEnabled()
+        ui.onNode(hasTestTag("weekExam3") and hasText("测试考试丁")).assertExists()
+        ui.onNodeWithTag("tab3").performClick()
+        ui.onNodeWithText("测试考试丙").assertExists()
+    }
+
+    @Test fun reducedTimetableIsReviewedBeforeReplacing() {
+        signIn()
+        val full = checkNotNull(repo.state.value.table)
+        source.edit = { it.take(2) }
+        ui.onNodeWithTag("refresh").performClick()
+        until { repo.state.value.pending != null && !repo.state.value.busy }
+        assertEquals(full, repo.state.value.table)
+        ui.onNodeWithText("核对").performClick()
+        ui.onNodeWithText("核对课表变动").assertExists()
+        ui.onAllNodesWithText("移除").onFirst().assertExists()
+        ui.onNodeWithText("保留旧课表").performClick()
+        until { repo.state.value.pending?.declined == true }
+        ui.onNodeWithText("核对").assertDoesNotExist()
+        assertEquals(full, source.stored?.table)
+
+        ui.onNodeWithTag("tab4").performClick()
+        ui.onNodeWithText(" 核对未采用的新课表").performScrollTo().performClick()
+        ui.onNodeWithText("使用新课表").performClick()
+        until { repo.state.value.pending == null }
+        assertEquals(2, source.stored?.table?.courses?.size)
+        ui.onNodeWithText(" 核对未采用的新课表").assertDoesNotExist()
+        ui.onNodeWithText(" 查看课表变动记录").performScrollTo().assertExists()
+    }
+
+    @Test fun roomChangeIsAppliedAndAnnouncedOnce() {
+        signIn()
+        val first = checkNotNull(repo.state.value.table).courses.first()
+        source.edit = { it.map { c -> if (c == first) c.copy(room = "主楼 B999") else c } }
+        ui.onNodeWithTag("refresh").performClick()
+        until { source.reads == 2 && !repo.state.value.busy }
+        assertNull(repo.state.value.pending)
+        ui.onNodeWithText("课表有 1 处变动，已更新。").assertExists()
+        ui.onNodeWithText("查看").performClick()
+        ui.onNodeWithText("换教室").assertExists()
+        ui.onNodeWithText("主楼 B999", substring = true).assertExists()
+        ui.onNodeWithText("知道了").performClick()
+        until { source.stored?.changes?.single()?.seen == true }
+        ui.onNodeWithText("课表有 1 处变动，已更新。").assertDoesNotExist()
     }
 
     @Test fun explicitButtonSubmitsExactlyOnce() {

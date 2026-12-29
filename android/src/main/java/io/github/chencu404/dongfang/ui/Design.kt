@@ -35,6 +35,7 @@ private val Day = lightColorScheme(
     onSecondaryContainer = Color(0xff21594f),
     background = Color(0xfffaf8f4), onBackground = Color(0xff282925),
     surface = Color.White, onSurface = Color(0xff282925),
+    surfaceContainerHigh = Color.White, // Dialog background
     surfaceVariant = Color(0xfff5f4f0), onSurfaceVariant = Color(0xff686963),
     outline = Color(0xffa9a7a0), outlineVariant = Color(0xffebe8e1),
     errorContainer = Color(0xffffebe8), onErrorContainer = Color(0xff922923)
@@ -46,6 +47,7 @@ private val Night = darkColorScheme(
     onSecondaryContainer = Color(0xffadf3df),
     background = Color(0xff161716), onBackground = Color(0xfff4efe9),
     surface = Color(0xff222422), onSurface = Color(0xfff4efe9),
+    surfaceContainerHigh = Color(0xff292b29),
     surfaceVariant = Color(0xff30322f), onSurfaceVariant = Color(0xffc4c3bc),
     outline = Color(0xff848680), outlineVariant = Color(0xff383b36),
     errorContainer = Color(0xff551e1b), onErrorContainer = Color(0xffffc5bd)

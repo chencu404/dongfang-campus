@@ -19,7 +19,7 @@ import io.github.chencu404.dongfang.model.*
 import java.time.LocalDateTime
 
 @Composable
-private fun ProtectReport() {
+internal fun ProtectReport() {
     val window = LocalActivity.current?.window
     DisposableEffect(window) {
         val flag = WindowManager.LayoutParams.FLAG_SECURE

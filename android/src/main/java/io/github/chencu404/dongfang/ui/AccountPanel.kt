@@ -19,7 +19,8 @@ import java.time.ZoneOffset
 
 @Composable
 internal fun AccountPanel(vm: CampusViewModel, account: AccountView, sample: Boolean,
-                          table: Timetable?, calendar: () -> Unit) {
+                          table: Timetable?, review: (Pending) -> Unit, showChanges: () -> Unit,
+                          calendar: () -> Unit) {
     var logout by remember { mutableStateOf(false) }
     var help by remember { mutableStateOf(false) }
     Panel {
@@ -58,7 +59,9 @@ internal fun AccountPanel(vm: CampusViewModel, account: AccountView, sample: Boo
                     enabled = !account.busy && account.connected)
             }
             HorizontalDivider(Modifier.padding(vertical = 12.dp), color = colors.outlineVariant)
-            Text("课表　${stamp(account.updated)}", fontSize = 14.sp)
+            val pending = account.pending
+            Text("课表　${stamp(account.updated)}${if (pending != null) " · 新结果未采用" else ""}", fontSize = 14.sp,
+                color = if (pending != null) colors.error else colors.onSurface)
             for (kind in ReportKind.entries) {
                 val report = account.report(kind)
                 val status = when {
@@ -83,6 +86,16 @@ internal fun AccountPanel(vm: CampusViewModel, account: AccountView, sample: Boo
             Text("已收录 ${table.courses.map { it.name }.distinct().size} 门课程，${table.courses.size} 条排课",
                 color = colors.onSurfaceVariant, fontSize = 13.sp)
             if (!sample) {
+                account.pending?.let { pending ->
+                    TextButton(onClick = { review(pending) }) {
+                        Icon(Icons.Outlined.Info, null, Modifier.size(17.dp))
+                        Text(" 核对未采用的新课表")
+                    }
+                }
+                if (account.changes.isNotEmpty()) TextButton(onClick = showChanges) {
+                    Icon(Icons.Outlined.Refresh, null, Modifier.size(17.dp))
+                    Text(" 查看课表变动记录")
+                }
                 TextButton(onClick = calendar, enabled = !account.busy) {
                     Icon(Icons.Outlined.Edit, null, Modifier.size(17.dp))
                     Text(" 校准开学日期")

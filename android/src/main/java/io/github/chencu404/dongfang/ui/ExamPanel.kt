@@ -13,6 +13,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import io.github.chencu404.dongfang.model.*
 import java.time.LocalDateTime
 
@@ -87,10 +89,22 @@ internal fun ExamPanel(exams: List<Exam>, now: LocalDateTime, stale: Boolean) {
         TextButton(onClick = { all = true; limit += 30 }) { Text("查看更多考试") }
     }
 
-    selected?.let { exam ->
-        AlertDialog(onDismissRequest = { selected = null }, title = { Text(exam.name) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    selected?.let { exam -> ExamDialog(listOf(exam), secure = false) { selected = null } }
+}
+
+/** [secure] blocks screenshots when the page behind the dialog is not already protected. */
+@Composable
+internal fun ExamDialog(exams: List<Exam>, secure: Boolean, close: () -> Unit) {
+    val single = exams.singleOrNull()
+    AlertDialog(onDismissRequest = close,
+        properties = DialogProperties(securePolicy =
+            if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit),
+        title = { Text(single?.name ?: "当天考试 · ${exams.size} 场") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                exams.forEachIndexed { index, exam ->
+                    if (index != 0) HorizontalDivider(color = colors.outlineVariant)
+                    if (single == null) Text(exam.name, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     DetailLine("考试时间", exam.rawTime.ifBlank { "待教务通知" })
                     DetailLine("校区", exam.campus)
                     DetailLine("考场", exam.room.ifBlank { "待定" })
@@ -100,8 +114,8 @@ internal fun ExamPanel(exams: List<Exam>, now: LocalDateTime, stale: Boolean) {
                     DetailLine("课程号", exam.code)
                     DetailLine("备注", exam.note)
                 }
-            }, confirmButton = { TextButton(onClick = { selected = null }) { Text("关闭") } })
-    }
+            }
+        }, confirmButton = { TextButton(onClick = close) { Text("关闭") } })
 }
 
 @Composable

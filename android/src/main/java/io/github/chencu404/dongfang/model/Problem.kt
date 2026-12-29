@@ -21,6 +21,7 @@ enum class Problem(val message: String) {
     TABLE_FORMAT("无法识别学校返回的课表，未替换本地记录。"),
     CALENDAR("无法确定当前学期，请在学校教务系统核对默认学期。"),
     EMPTY("学校本次返回空课表，已保留上次同步的课程。"),
+    REDUCED("学校返回的课程明显变少，已保留旧课表，请核对。"),
     GRADE_FORMAT("未能识别学校返回的成绩，未替换本地记录。"),
     EXAM_FORMAT("未能识别学校返回的考试安排，未替换本地记录。"),
     TERM_MISMATCH("教务返回的学期与选择不一致，未替换本地记录。"),

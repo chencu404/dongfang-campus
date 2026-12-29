@@ -102,9 +102,95 @@ class CampusRepositoryTest {
         assertEquals(Problem.EMPTY, repo.sync(manual = true))
         assertEquals(good.table, vault.read()!!.table)
         assertEquals(good.updated, vault.read()!!.updated)
-        portal.sample = good.table!!.copy(courses = good.table.courses.take(2))
+        portal.sample = good.table!!.copy(courses = good.table.courses.drop(1))
         assertNull(repo.sync(manual = true))
+        assertEquals(good.table.courses.size - 1, vault.read()!!.table!!.courses.size)
+        assertEquals("移除", vault.read()!!.changes.single().items.single().tags.single())
+    }
+
+    private suspend fun shrink(keep: Int): Timetable {
+        val full = portal.sample
+        portal.sample = full.copy(courses = full.courses.take(keep))
+        assertEquals(Problem.REDUCED, repo.sync(manual = true))
+        return full
+    }
+
+    @Test fun reducedTimetableWaitsForConfirmationAcrossRestart() = runTest(dispatcher) {
+        enter()
+        val synced = now
+        now += 5000
+        val full = shrink(2)
+        assertEquals(full, repo.state.value.table)
+        assertEquals(synced, repo.state.value.updated)
+        assertNull(repo.state.value.issue)
+        assertTrue(repo.state.value.changes.isEmpty())
+        // Grades and exams are still refreshed, and the diagnostic shows that a review is due.
+        assertEquals(now, repo.state.value.report(ReportKind.EXAMS)!!.updated)
+        assertEquals("CampusSync READY timetable=REDUCED grades=OK exams=OK", repo.state.value.syncHealth())
+        val fresh = newRepo()
+        fresh.initialize()
+        val pending = checkNotNull(fresh.state.value.pending)
+        assertEquals(full, fresh.state.value.table)
+        assertTrue(fresh.resolvePending(pending, accept = true))
         assertEquals(2, vault.read()!!.table!!.courses.size)
+        assertNull(vault.read()!!.pending)
+        assertTrue(vault.read()!!.changes.single().seen)
+        assertFalse(fresh.resolvePending(pending, accept = true))
+    }
+
+    @Test fun decliningKeepsOldTimetableQuietUntilTheResultDiffers() = runTest(dispatcher) {
+        enter()
+        val full = shrink(3)
+        val first = checkNotNull(repo.state.value.pending)
+        assertTrue(repo.resolvePending(first, accept = false))
+        assertEquals(full, repo.state.value.table)
+        now += 1_800_000
+        assertEquals(Problem.REDUCED, repo.sync())
+        assertTrue(repo.state.value.pending!!.declined)
+        portal.sample = full.copy(courses = full.courses.take(2))
+        now += 1_800_000
+        repo.sync()
+        assertFalse(repo.state.value.pending!!.declined)
+        // A dialog opened for the earlier result must not apply the later one.
+        assertFalse(repo.resolvePending(first, accept = true))
+        assertEquals(full, repo.state.value.table)
+        portal.failure = IOException()
+        repo.sync(manual = true)
+        assertNotNull(repo.state.value.pending)
+        portal.failure = null
+        portal.sample = full
+        assertNull(repo.sync(manual = true))
+        assertNull(repo.state.value.pending)
+        assertTrue(repo.state.value.changes.isEmpty())
+    }
+
+    @Test fun roomChangeAppliesAtOnceAndIsReportedUntilSeen() = runTest(dispatcher) {
+        enter()
+        val full = portal.sample
+        portal.sample = full.copy(courses = listOf(full.courses.first().copy(room = "主楼 B999")) + full.courses.drop(1))
+        now += 1000
+        assertNull(repo.sync(manual = true))
+        assertEquals(portal.sample, repo.state.value.table)
+        val log = repo.state.value.changes.single()
+        assertEquals(listOf("换教室"), log.items.single().tags)
+        assertFalse(log.seen)
+        repo.markChangesSeen(log.at)
+        assertTrue(vault.read()!!.changes.single().seen)
+        repo.sync(manual = true)
+        assertEquals(1, repo.state.value.changes.size)
+    }
+
+    @Test fun newSemesterReplacesTimetableWithoutReviewAndStartsAFreshLog() = runTest(dispatcher) {
+        enter()
+        val full = portal.sample
+        portal.sample = full.copy(courses = full.courses.drop(1))
+        repo.sync(manual = true)
+        assertEquals(1, repo.state.value.changes.size)
+        portal.sample = Timetable(Term.defaultFor(2026, 2), full.courses.take(1))
+        assertNull(repo.sync(manual = true))
+        assertEquals(portal.sample, repo.state.value.table)
+        assertNull(repo.state.value.pending)
+        assertTrue(repo.state.value.changes.isEmpty())
     }
 
     @Test fun sessionExpiryDisablesBackgroundAndAllowsSameUserReauthentication() = runTest(dispatcher) {

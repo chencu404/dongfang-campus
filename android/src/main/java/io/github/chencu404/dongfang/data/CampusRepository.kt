@@ -23,7 +23,9 @@ internal data class Record(
     val attempted: Long = 0,
     val issue: Problem? = null,
     val reports: List<Report> = emptyList(),
-    val activeTerm: StudyTerm? = null
+    val activeTerm: StudyTerm? = null,
+    val pending: Pending? = null,
+    val changes: List<ChangeLog> = emptyList()
 ) {
     val currentTerm get() = activeTerm ?: table?.term?.studyTerm ?: session?.homeTerm?.studyTerm
     override fun toString() = "Record(<redacted>)"
@@ -49,6 +51,8 @@ internal data class AccountView(
     val issue: Problem? = null,
     val currentTerm: StudyTerm? = null,
     val reports: List<Report> = emptyList(),
+    val pending: Pending? = null,
+    val changes: List<ChangeLog> = emptyList(),
     val stage: Stage = Stage.IDLE
 ) {
     val periodic get() = connected && automatic
@@ -86,6 +90,8 @@ internal class CampusRepository(
             issue = user.issue,
             currentTerm = user.currentTerm,
             reports = user.reports,
+            pending = user.pending,
+            changes = user.changes,
             stage = stage
         )
     }
@@ -258,16 +264,55 @@ internal class CampusRepository(
             return issue
         }
 
-        val table = download.timetable.preservingCalendar(user.table)
-        if (table.courses.isEmpty() && !user.table?.courses.isNullOrEmpty()) {
+        val old = user.table
+        val table = download.timetable.preservingCalendar(old)
+        if (table.courses.isEmpty() && !old?.courses.isNullOrEmpty()) {
+            // An earlier partial result is outdated by now and must not be offered any more.
             persist(user.copy(session = download.session, attempted = now(), issue = Problem.EMPTY,
-                activeTerm = table.term.studyTerm))
+                activeTerm = table.term.studyTerm, pending = null))
             return Problem.EMPTY
         }
         val finished = now()
+        val base = old?.takeIf { it.term.sameAs(table.term) }
+        if (base != null && table.shrunkFrom(base)) {
+            // Asking again about a result the user already turned down would only be noise.
+            val declined = user.pending?.let { it.declined && it.sameCourses(table) } == true
+            persist(user.copy(session = download.session, attempted = finished, issue = null,
+                activeTerm = table.term.studyTerm, pending = Pending(table, finished, declined)))
+            return Problem.REDUCED
+        }
         persist(user.copy(session = download.session, table = table, updated = finished,
-            attempted = finished, issue = null, activeTerm = table.term.studyTerm))
+            attempted = finished, issue = null, activeTerm = table.term.studyTerm, pending = null,
+            changes = if (base == null) emptyList() else user.changes.plusLog(finished, table.changesFrom(base))))
         return null
+    }
+
+    /** Returns false when a newer result arrived after [reviewed] was shown, so nothing is applied unseen. */
+    suspend fun resolvePending(reviewed: Pending, accept: Boolean): Boolean = withContext(io) {
+        lock.withLock {
+            load()
+            val user = record ?: return@withLock false
+            val pending = user.pending ?: return@withLock false
+            val old = user.table ?: return@withLock false
+            if (!pending.sameCourses(reviewed.table)) return@withLock false
+            persist(if (accept) {
+                val table = pending.table.preservingCalendar(old)
+                user.copy(table = table, updated = pending.at, pending = null,
+                    changes = user.changes.plusLog(now(), table.changesFrom(old), seen = true))
+            } else user.copy(pending = pending.copy(declined = true)))
+            publish()
+            true
+        }
+    }
+
+    suspend fun markChangesSeen(until: Long) = withContext(io) {
+        lock.withLock {
+            load()
+            val user = record ?: return@withLock
+            if (user.changes.none { !it.seen && it.at <= until }) return@withLock
+            persist(user.copy(changes = user.changes.map { if (it.at <= until) it.copy(seen = true) else it }))
+            publish()
+        }
     }
 
     suspend fun setAuto(enabled: Boolean) = withContext(io) {

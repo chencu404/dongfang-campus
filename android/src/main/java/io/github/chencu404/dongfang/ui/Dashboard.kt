@@ -18,6 +18,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,12 +71,27 @@ internal fun Dashboard(vm: CampusViewModel, account: AccountView, snack: Snackba
         if (index == 3) request(ReportKind.EXAMS, choices.getOrNull(examIndex), false)
         tab = index
     }
+    val examReport = if (sample) remember(current, today) {
+        current?.let { exampleReport(ReportKind.EXAMS, it, it, today) }
+    } else account.report(ReportKind.EXAMS)
+    val exams = remember(examReport?.exams) { examReport?.exams.orEmpty().sittings() }
+    val examDays = remember(exams) { exams.map { it.date } }
+    val span = remember(table, examDays) { table?.span(examDays) ?: 1..1 }
     var date by remember(today, table?.term) { mutableStateOf(today) }
-    var week by remember(today, table?.term) {
-        mutableIntStateOf(table?.let { it.term.week(it.focus(today)).coerceIn(1, it.weeks) } ?: 1)
-    }
+    // Until a week is picked by hand, follow the data: exams usually arrive just after the timetable.
+    var chosenWeek by remember(today, table?.term) { mutableStateOf<Int?>(null) }
+    val focusWeek = remember(table, examDays, today) { table?.let { it.term.week(it.focus(today, examDays)) } ?: 1 }
+    val week = (chosenWeek ?: focusWeek).coerceIn(span)
     var selected by remember(table) { mutableStateOf<List<Course>>(emptyList()) }
+    var selectedExams by remember(exams) { mutableStateOf<List<Exam>>(emptyList()) }
     var calendar by remember { mutableStateOf(false) }
+    // Both dialogs keep the version the user opened, even if a background sync finishes meanwhile.
+    var review by remember { mutableStateOf<Pending?>(null) }
+    var logs by remember { mutableStateOf<List<ChangeLog>>(emptyList()) }
+    fun openLogs(items: List<ChangeLog>) {
+        logs = items
+        items.maxOfOrNull { it.at }?.let(vm::changesSeen)
+    }
     BackHandler(tab != 0 || sample) {
         if (tab != 0) tab = 0 else vm.cancelLogin()
     }
@@ -124,11 +141,20 @@ internal fun Dashboard(vm: CampusViewModel, account: AccountView, snack: Snackba
                     account.issue != null && (kind == null || !account.connected || current == null) -> Notice(account.issue.message, true,
                         if (account.connected) "重试" else "登录", vm::sync)
                 }
+                if (!sample && kind == null && table != null) {
+                    val pending = account.pending
+                    val unseen = account.changes.filter { !it.seen }
+                    if (pending != null && !pending.declined) {
+                        Notice("学校返回的课程明显变少，暂未替换。当前显示旧课表。", true, "核对") { review = pending }
+                    } else if (unseen.isNotEmpty()) {
+                        Notice("课表有 ${unseen.sumOf { it.items.size }} 处变动，已更新。", action = "查看") { openLogs(unseen) }
+                    }
+                }
                 if (kind == null && table != null && table.term.source == CalendarSource.ESTIMATE && !sample) {
                     Notice("开学日期为推算值，请对照校历。", action = "校准") { calendar = true }
                 }
                 when {
-                    tab == 4 -> AccountPanel(vm, account, sample, table) { calendar = true }
+                    tab == 4 -> AccountPanel(vm, account, sample, table, { review = it }, { openLogs(account.changes) }) { calendar = true }
                     kind != null && current != null && selectedTerm != null -> key(kind, selectedTerm) {
                         ReportPanel(kind, current, selectedTerm, account, sample, now,
                             maskGrades, { maskGrades = !maskGrades }, select = { index ->
@@ -150,12 +176,25 @@ internal fun Dashboard(vm: CampusViewModel, account: AccountView, snack: Snackba
                             Text(if (account.connected) "重新同步" else "重新登录")
                         }
                     }
-                    tab == 0 -> DayPanel(table, date, now, { date = it }, { selected = listOf(it) }) {
-                        week = table.term.week(it).coerceIn(1, table.weeks)
+                    tab == 0 -> DayPanel(table, exams, span, date, now, !sample, { date = it }, {
+                        when (it) {
+                            is Lesson -> selected = listOf(it.course)
+                            is Sitting -> selectedExams = listOf(it.exam)
+                        }
+                    }) {
+                        chosenWeek = table.term.week(it)
                         tab = 1
                     }
-                    else -> WeekPanel(table, week.coerceIn(1, table.weeks), today, { week = it },
-                        { day -> date = day; tab = 0 }, { selected = it })
+                    else -> WeekPanel(table, exams, span, week, today, { chosenWeek = it },
+                        { day -> date = day; tab = 0 }, { selected = it }, { selectedExams = it })
+                }
+                if (!sample && table != null && examReport?.issue != null && when (tab) {
+                        0 -> date in examDays
+                        1 -> examDays.any { table.term.week(it) == week }
+                        else -> false
+                    }) {
+                    Text("考试安排为上次同步的记录，可能已有变动，请以教务通知为准。",
+                        fontSize = 12.sp, lineHeight = 18.sp, color = colors.onSurfaceVariant)
                 }
                 if (!sample && tab < 2 && account.updated != 0L) {
                     Text("上次同步  ${stamp(account.updated)}  ·  北京时间",
@@ -166,6 +205,13 @@ internal fun Dashboard(vm: CampusViewModel, account: AccountView, snack: Snackba
         }
     }
     if (selected.isNotEmpty()) CourseDialog(selected) { selected = emptyList() }
+    if (selectedExams.isNotEmpty()) ExamDialog(selectedExams, secure = !sample) { selectedExams = emptyList() }
+    val reviewing = review
+    if (reviewing != null && table != null) ReviewDialog(table, reviewing, !account.busy, { review = null }) {
+        vm.decide(reviewing, it)
+        review = null
+    }
+    if (logs.isNotEmpty()) ChangeLogDialog(logs) { logs = emptyList() }
     if (calendar && table != null) CalendarDialog(table.term, { calendar = false }) {
         vm.chooseStart(it)
         calendar = false
@@ -173,40 +219,47 @@ internal fun Dashboard(vm: CampusViewModel, account: AccountView, snack: Snackba
 }
 
 @Composable
-private fun DayPanel(table: Timetable, date: LocalDate, now: LocalDateTime, choose: (LocalDate) -> Unit,
-                     inspect: (Course) -> Unit, showWeek: (LocalDate) -> Unit) {
+private fun DayPanel(table: Timetable, exams: List<Sitting>, span: IntRange, date: LocalDate, now: LocalDateTime,
+                     personal: Boolean, choose: (LocalDate) -> Unit,
+                     inspect: (Plan) -> Unit, showWeek: (LocalDate) -> Unit) {
     val today = now.toLocalDate()
-    val items = table.on(date)
-    val time = now.toLocalTime().withSecond(0).withNano(0)
-    val upcoming = items.firstOrNull { date != today || time < it.end }
-    val active = upcoming != null && date == today && time >= upcoming.begin
-    val title = when {
-        upcoming == null -> dateText(date)
-        date != today -> "当天首课"
-        active -> "正在上课"
-        else -> "下一节课"
+    val items = table.agenda(date, exams)
+    // Seat numbers get the same screenshot protection here as on the exam page.
+    if (personal && items.any { it is Sitting }) ProtectReport()
+    val highlight = items.highlight(date, now)
+    val upcoming = highlight?.plan
+    val active = highlight?.active == true
+    val gap = highlight?.minutes
+    val title = when (upcoming) {
+        null -> dateText(date)
+        is Lesson -> if (date != today) "当天首课" else if (active) "正在上课" else "下一节课"
+        is Sitting -> if (date != today) "当天考试" else if (active) "正在考试" else "今日考试"
     }
-    val gap = upcoming?.takeIf { date == today }?.let {
-        Duration.between(time, if (active) it.end else it.begin).toMinutes()
-    }
+    val finish = if (upcoming is Sitting) "结束" else "下课"
     val dark = isSystemInDarkTheme()
     Surface(shape = CardShape, color = if (dark) Color(0xff452e25) else Color(0xffffe5c6)) {
         Box(Modifier.fillMaxWidth().heightIn(min = 156.dp)) {
             CampusScene(Modifier.align(Alignment.BottomEnd).fillMaxWidth(.58f).height(131.dp))
             Column(Modifier.padding(horizontal = 19.dp, vertical = 20.dp).fillMaxWidth(.65f),
                 verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                Text(title + if (gap != null && gap <= 120) "  ·  $gap 分钟后${if (active) "下课" else "开始"}" else "",
+                Text(title + if (gap != null && gap <= 120) "  ·  $gap 分钟后${if (active) finish else "开始"}" else "",
                     fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.onPrimaryContainer)
-                Text(upcoming?.name ?: if (items.isEmpty()) "当天没有课" else "课程已结束",
+                Text(upcoming?.title ?: if (items.isEmpty()) "当天没有安排" else "当天安排已结束",
                     fontSize = 23.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold, maxLines = 2,
                     overflow = TextOverflow.Ellipsis)
                 if (upcoming != null) {
-                    Text(upcoming.time, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Text(upcoming.room.ifBlank { "地点待定" }, fontSize = 13.sp, maxLines = 2,
+                    val place = when (upcoming) {
+                        is Lesson -> upcoming.course.room.ifBlank { "地点待定" }
+                        is Sitting -> listOf(upcoming.exam.room.ifBlank { "考场待定" }, upcoming.exam.seatText)
+                            .filter(String::isNotEmpty).joinToString(" · ")
+                    }
+                    Text(upcoming.timeText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text(place, fontSize = 13.sp, maxLines = 2,
                         overflow = TextOverflow.Ellipsis, color = colors.onPrimaryContainer)
-                } else if (table.courses.isNotEmpty()) {
-                    TextButton(onClick = { showWeek(table.focus(date)) }, contentPadding = PaddingValues(0.dp)) {
-                        Text("查看有课周")
+                } else if (table.courses.isNotEmpty() || exams.isNotEmpty()) {
+                    TextButton(onClick = { showWeek(table.focus(date, exams.map { it.date })) },
+                        contentPadding = PaddingValues(0.dp)) {
+                        Text("查看有安排的周")
                     }
                 }
             }
@@ -217,18 +270,14 @@ private fun DayPanel(table: Timetable, date: LocalDate, now: LocalDateTime, choo
     Panel {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
-            IconButton({ choose(date.minusWeeks(1)) }, enabled = week > 1) {
+            IconButton({ choose(date.minusWeeks(1)) }, enabled = week > span.first) {
                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "上一周")
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(when {
-                    week < 1 -> "开学前"
-                    week > table.weeks -> "学期已结束"
-                    else -> "第 $week 周"
-                }, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                Text(table.weekLabel(week), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
                 Text("${dateText(m)} – ${dateText(m.plusDays(6))}", fontSize = 12.sp, color = colors.onSurfaceVariant)
             }
-            IconButton({ choose(date.plusWeeks(1)) }, enabled = week < table.weeks) {
+            IconButton({ choose(date.plusWeeks(1)) }, enabled = week < span.last) {
                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "下一周")
             }
         }
@@ -246,11 +295,13 @@ private fun DayPanel(table: Timetable, date: LocalDate, now: LocalDateTime, choo
                     Text(day.dayOfMonth.toString(), fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
                         color = when { chosen -> colors.onPrimary; day == today -> colors.primary; else -> colors.onSurface })
                     Spacer(Modifier.height(3.dp))
-                    Box(Modifier.size(4.dp).background(when {
-                        table.on(day).isEmpty() -> Color.Transparent
+                    // A wide bar marks an exam day, a dot marks a day with classes only.
+                    val examDay = exams.any { it.date == day }
+                    Box(Modifier.size(if (examDay) 16.dp else 4.dp, 4.dp).background(when {
+                        !examDay && table.on(day).isEmpty() -> Color.Transparent
                         chosen -> colors.onPrimary
                         else -> colors.primary
-                    }, CircleShape))
+                    }, CircleShape).then(if (examDay) Modifier.semantics { contentDescription = "有考试" } else Modifier))
                 }
             }
         }
@@ -265,30 +316,46 @@ private fun DayPanel(table: Timetable, date: LocalDate, now: LocalDateTime, choo
                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp))
             } else TextButton(onClick = { choose(today) }) { Text("回到今天") }
         }
-        if (items.isEmpty()) Text(if (table.courses.isEmpty()) "这个学期暂无课程，请核对教务系统。" else "这一天没有安排。",
+        if (items.isEmpty()) Text(if (table.courses.isEmpty() && exams.isEmpty()) "这个学期暂无课程，请核对教务系统。" else "这一天没有安排。",
             Modifier.padding(vertical = 12.dp), color = colors.onSurfaceVariant)
-        items.forEachIndexed { index, course ->
-            val palette = courseColors(course)
+        items.forEachIndexed { index, plan ->
+            val overlap = items.any { it.clashes(plan) }
+            val palette = when (plan) {
+                is Lesson -> courseColors(plan.course)
+                is Sitting -> colors.primaryContainer to colors.primary
+            }
+            val place = when (plan) {
+                is Lesson -> listOf(plan.course.room, plan.course.teacher)
+                is Sitting -> listOf(plan.exam.room.ifBlank { "考场待定" }, plan.exam.seatText)
+            }.filter { it.isNotEmpty() }.joinToString(" · ")
             if (index != 0) HorizontalDivider(color = colors.outlineVariant)
-            Row(Modifier.fillMaxWidth().clickable { inspect(course) }.padding(vertical = 15.dp),
+            Row(Modifier.fillMaxWidth().testTag("plan$index").clickable { inspect(plan) }.padding(vertical = 15.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column {
-                    Text(course.begin.toString(), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                    Text(course.end.toString(), fontSize = 13.sp, color = colors.onSurfaceVariant)
+                    Text(plan.begin?.toString() ?: "待定", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    plan.end?.let { Text(it.toString(), fontSize = 13.sp, color = colors.onSurfaceVariant) }
                 }
                 Box(Modifier.size(4.dp, 40.dp).background(palette.second, CircleShape))
                 Column(Modifier.weight(1f)) {
-                    Text(course.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    val place = listOf(course.room, course.teacher).filter { it.isNotEmpty() }.joinToString(" · ")
+                    Text(plan.title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     if (place.isNotEmpty()) Text(place, color = colors.onSurfaceVariant, fontSize = 12.sp)
+                    if (overlap && plan is Sitting) Text("与其他安排时间冲突", color = colors.error, fontSize = 12.sp)
                 }
-                val overlap = items.any { it.overlaps(course) }
-                Text(if (overlap) "冲突" else course.sections.removePrefix("第 "),
-                    Modifier.background(palette.first, RoundedCornerShape(9.dp)).padding(7.dp, 5.dp),
-                    fontSize = 12.sp, color = if (overlap) colors.error else palette.second)
+                Text(when (plan) {
+                    is Lesson -> if (overlap) "冲突" else plan.course.sections.removePrefix("第 ")
+                    is Sitting -> "考试"
+                }, Modifier.background(palette.first, RoundedCornerShape(9.dp)).padding(7.dp, 5.dp),
+                    fontSize = 12.sp, color = if (overlap && plan is Lesson) colors.error else palette.second)
             }
         }
     }
+}
+
+private val Exam.seatText get() = if (seat.isBlank()) "" else "座位 $seat"
+private val Plan.timeText get() = when {
+    begin == null -> "时间待定"
+    end == null -> "$begin 开始"
+    else -> "$begin – $end"
 }
 
 @Composable
