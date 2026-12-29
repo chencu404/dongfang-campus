@@ -23,13 +23,13 @@ internal sealed interface Plan {
 
 /** A class session. [entry] is set for personal courses, [move] for a session shown at its new time. */
 internal data class Lesson(
-    val course: Course, val style: Style? = null, val entry: Entry? = null, val move: Move? = null
+    val course: Course, val style: Style? = null, val entry: Entry? = null, val move: Move? = null, val tint: Int = 0
 ) : Plan {
     override val title get() = style?.alias?.ifBlank { null } ?: course.name
     override val begin: LocalTime get() = course.begin
     override val end: LocalTime get() = course.end
     val note get() = (style?.note ?: entry?.note).orEmpty()
-    val color get() = style?.color ?: entry?.color
+    val color get() = style?.color ?: entry?.color ?: tint
     override fun toString() = "Lesson(<redacted>)"
 }
 
@@ -54,18 +54,36 @@ internal fun List<Exam>.sittings(): List<Sitting> = mapNotNull { exam ->
     slot.date?.let { Sitting(exam, it, slot.start, slot.end) }
 }
 
+/** Number of course colours. */
+internal const val TINTS = 6
+
+/**
+ * Colours of all courses by name. Each starts from a colour of its own and moves on when others already use it, so
+ * that courses of one timetable look as different as possible. Personal courses never change the colour of others.
+ */
+internal fun tints(courses: Collection<String>, personal: Collection<String> = emptyList()): Map<String, Int> {
+    val used = IntArray(TINTS)
+    val out = mutableMapOf<String, Int>()
+    for (name in courses.sorted() + personal) if (name !in out) {
+        val own = Math.floorMod(name.hashCode(), TINTS)
+        out[name] = (0 until TINTS).map { (own + it) % TINTS }.minBy { used[it] }.also { used[it]++ }
+    }
+    return out
+}
+
 /** Sessions before single moves. A day rule affects courses, but not personal study or activities. */
 private fun Timetable.scheduled(date: LocalDate, personal: Personal, useRules: Boolean = true): List<Lesson> {
     val rule = if (useRules) personal.rules.firstOrNull { it.date == date.toString() } else null
     val source = if (rule == null) date else rule.source?.let(LocalDate::parse)
-    val school = source?.let(::on).orEmpty().map { Lesson(it, personal.styles[it.name]) }
+    val tints = tints(names, personal.entries.filter { it.course != null && it.term == term.studyTerm }.map { it.name })
+    val school = source?.let(::on).orEmpty().map { Lesson(it, personal.styles[it.name], tint = tints.getValue(it.name)) }
         .filter { it.style?.hidden != true }
     val mine = personal.entries.filter { entry ->
         val day = if (entry.kind == EntryKind.COURSE) source else date
         val course = entry.course
         course != null && day != null && entry.term == term.studyTerm &&
             course.day == day.dayOfWeek.value && term.week(day) in course.weeks
-    }.map { Lesson(it.course!!, entry = it) }
+    }.map { Lesson(it.course!!, entry = it, tint = tints.getValue(it.name)) }
     return school + mine
 }
 

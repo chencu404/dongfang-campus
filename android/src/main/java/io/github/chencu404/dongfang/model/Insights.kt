@@ -107,11 +107,12 @@ internal fun search(
     val key = query.trim()
     if (key.isEmpty()) return emptyList()
     fun match(vararg text: String) = text.any { it.contains(key, ignoreCase = true) }
+    fun words(vararg text: String) = text.filter(String::isNotBlank).joinToString("，")
     val courses = table?.courses.orEmpty().filter {
         match(it.name, it.teacher, it.room, personal.styles[it.name]?.alias.orEmpty(), personal.styles[it.name]?.note.orEmpty())
-    }.map { Hit(HitKind.COURSE, it.name, "${it.weekday} ${it.sections} · ${it.room.ifBlank { "地点待定" }} · ${it.teacher}", it.name) }
+    }.map { Hit(HitKind.COURSE, it.name, words("${it.weekday} ${it.sections}", it.room.ifBlank { "地点待定" }, it.teacher), it.name) }
     val own = personal.entries.filter { match(it.name, it.place, it.note) }
-        .map { Hit(HitKind.COURSE, it.name, "${it.kind.title} · ${it.date ?: it.course?.weekday.orEmpty()} · ${it.place}", it.id) }
+        .map { Hit(HitKind.COURSE, it.name, words(it.kind.title, it.date ?: it.course?.weekday.orEmpty(), it.place), it.id) }
     val grades = reports.filter { it.kind == ReportKind.GRADES }.flatMap { r ->
         // Scores stay on the grade page, where the hide switch applies.
         r.grades.filter { match(it.name, it.code, it.teacher) }.map { Hit(HitKind.GRADE, it.name, r.term.label) }

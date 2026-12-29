@@ -1,0 +1,7 @@
+<!-- The two blues are the school's published colours; the ring echoes the round emblem. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#54c3f1" android:pathData="M0,0h108v108h-108z"/>
+    <path android:fillColor="#0b318f" android:pathData="M22.6,54a31.4,31.4 0 1,0 62.8,0a31.4,31.4 0 1,0 -62.8,0z"/>
+    <path android:fillColor="#dff3fd" android:pathData="M23.8,54a30.2,30.2 0 1,0 60.4,0a30.2,30.2 0 1,0 -60.4,0z"/>
+</vector>

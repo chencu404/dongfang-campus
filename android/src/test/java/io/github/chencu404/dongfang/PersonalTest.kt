@@ -2,6 +2,7 @@ package io.github.chencu404.dongfang
 
 import io.github.chencu404.dongfang.data.*
 import io.github.chencu404.dongfang.model.*
+import io.github.chencu404.dongfang.ui.weeksText
 import java.time.LocalDate
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -140,5 +141,32 @@ class PersonalTest {
         assertEquals("秘密", repo.state.value.styles["代数"]?.note)
         repo.clearAll()
         assertTrue(stores.saved.isEmpty() && repo.state.value.empty)
+    }
+
+    @Test fun undoTakesBackOneEditAndKeepsLaterOnes() {
+        val a = Task("a", "甲")
+        val b = Task("b", "乙")
+        val before = Personal(tasks = listOf(a, b), styles = mapOf("代数" to Style(note = "旧")))
+        val deleted = before.copy(tasks = listOf(b))
+        assertEquals(before, deleted.undo(before, deleted))
+        assertEquals(setOf("a", "b", "c"), deleted.with(Task("c", "丙")).undo(before, deleted).tasks.map { it.id }.toSet())
+        // The same item was changed again in the meantime, so the newer text stays.
+        val renamed = before.with(a.copy(title = "甲二"))
+        val again = renamed.with(a.copy(title = "甲三"))
+        assertEquals("甲三", again.undo(before, renamed).tasks.first { it.id == "a" }.title)
+        val hidden = before.with("代数", Style(hidden = true))
+        assertEquals(Style(note = "旧"), hidden.with("物理", Style(note = "新")).undo(before, hidden).styles["代数"])
+        // Ticking off a repeating task also created the next one, and both steps are taken back.
+        val daily = Personal(tasks = listOf(Task("d", "打卡", due = "2026-12-30", repeat = Repeat.DAILY)))
+        val done = daily.complete("d", 1, LocalDate.of(2026, 12, 30)) { "n" }
+        assertEquals(2, done.tasks.size)
+        val restored = done.with(b).undo(daily, done).tasks
+        assertEquals(setOf("d", "b"), restored.map { it.id }.toSet())
+        assertTrue(restored.none { it.done })
+    }
+
+    @Test fun weeksReadLikeTheSchoolWritesThem() {
+        assertEquals("1–3、5、7–8 周", weeksText(setOf(8, 1, 2, 3, 5, 7)))
+        assertEquals("未选择", weeksText(emptySet()))
     }
 }

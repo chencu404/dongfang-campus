@@ -20,6 +20,9 @@ import io.github.chencu404.dongfang.model.StudyTerm
 import io.github.chencu404.dongfang.model.Task
 import io.github.chencu404.dongfang.model.Timetable
 import io.github.chencu404.dongfang.model.problem
+import io.github.chencu404.dongfang.model.undo
+import io.github.chencu404.dongfang.tools.Backup
+import io.github.chencu404.dongfang.tools.BackupCode
 import io.github.chencu404.dongfang.tools.Files
 import io.github.chencu404.dongfang.tools.WeatherSource
 import java.time.LocalDate
@@ -32,6 +35,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+/** A short line at the bottom of the screen. [settled] runs once [undo] can no longer be chosen. */
+internal class Message(val text: String, val undo: (() -> Unit)? = null, val settled: () -> Unit = {})
 
 internal class CampusViewModel(
     application: Application, private val repo: CampusRepository,
@@ -51,7 +57,7 @@ internal class CampusViewModel(
     var draft by mutableStateOf<Task?>(null)
     var rooms by mutableStateOf<RoomResult?>(null)
         private set
-    private val messages = Channel<String>(Channel.BUFFERED)
+    private val messages = Channel<Message>(Channel.BUFFERED)
     val notifications = messages.receiveAsFlow()
     private var sampleState by mutableStateOf(false)
     var sample: Boolean
@@ -75,23 +81,43 @@ internal class CampusViewModel(
     init {
         viewModelScope.launch {
             account.map { it.owner }.distinctUntilChanged().collect { owner ->
-                try { mine.open(owner) } catch (e: Exception) { messages.send(e.problem().message) }
+                try { mine.open(owner) } catch (e: Exception) { say(e.problem().message) }
             }
         }
     }
 
-    fun notify(message: String) { viewModelScope.launch { messages.send(message) } }
+    private suspend fun say(text: String) = messages.send(Message(text))
 
-    /** [after] runs only once the change is stored. */
-    fun edit(message: String? = null, after: () -> Unit = {}, change: (Personal) -> Personal) {
-        if (sample) {
-            trial.value = change(trial.value)
-            after()
-            message?.let(::notify)
-        } else action {
-            mine.edit(change)
-            after()
-            message?.let { messages.send(it) }
+    fun notify(message: String) { viewModelScope.launch { say(message) } }
+
+    /**
+     * Stores one change. With a [message] it can be taken back for as long as the message is visible, so [settled]
+     * is the place for anything that cannot be undone, such as deleting a file. [undone] takes back whatever else
+     * belonged to the change.
+     */
+    fun edit(message: String? = null, settled: () -> Unit = {}, undone: (() -> Unit)? = null, change: (Personal) -> Personal): Unit = action {
+        val trying = sample
+        val owner = account.value.owner
+        var before = Personal()
+        var after = before
+        fun track(old: Personal) = change(old).also { before = old; after = it }
+        if (trying) trial.value = track(trial.value) else mine.edit(::track)
+        if (message == null) settled()
+        else messages.send(Message(message, if (before == after && undone == null) null else ({
+            // The button belongs to the account it was shown for.
+            if (sample == trying && account.value.owner == owner) {
+                edit { it.undo(before, after) }
+                undone?.invoke()
+            }
+        }), settled))
+    }
+
+    /** Replaces the settings and adds the personal content of a backup. Undoing it takes back both. */
+    fun restore(backup: Backup) {
+        val old = settings.value
+        backup.settings?.let { new -> configure { new.copy(background = it.background) } }
+        edit("已恢复备份", undone = if (backup.settings == null) null else ({ configure { old.copy(background = it.background) } })) { mine ->
+            backup.personal?.let { BackupCode.merge(mine, it) } ?: mine
         }
     }
 
@@ -103,13 +129,13 @@ internal class CampusViewModel(
 
     fun clearCache(kind: CampusRepository.Cache) = action {
         repo.clearCache(kind)
-        messages.send("已清理")
+        say("已清理")
     }
 
     fun refreshWeather(force: Boolean = false) {
         if (!settings.value.weather) return
         viewModelScope.launch {
-            if (!weather.refresh(force) && force) messages.send("暂时无法获取天气")
+            if (!weather.refresh(force) && force) say("暂时无法获取天气")
         }
     }
 
@@ -119,7 +145,7 @@ internal class CampusViewModel(
                 repo.initialize()
                 if (!loggingIn && !sending && account.value.periodic) repo.sync()
             } catch (e: Exception) {
-                messages.send(e.problem().message)
+                say(e.problem().message)
             }
         }
     }
@@ -152,8 +178,8 @@ internal class CampusViewModel(
                 repo.signIn(id.trim(), password, captcha.trim(), automatic)
                 loggingIn = false
                 challenge = null
-                if (account.value.pending != null) messages.send("成绩和考试已同步，课表变动请先核对")
-                else if (account.value.issue == null) messages.send(if (account.value.incomplete)
+                if (account.value.pending != null) say("成绩和考试已同步，课表变动请先核对")
+                else if (account.value.issue == null) say(if (account.value.incomplete)
                     "课表已同步，请查看成绩和考试页的提示" else "课表、成绩和考试已同步")
             } catch (e: Exception) {
                 loginError = e.problem()
@@ -186,7 +212,7 @@ internal class CampusViewModel(
             try {
                 block()
             } catch (e: Exception) {
-                messages.send(e.problem().message)
+                say(e.problem().message)
             }
         }
     }
@@ -196,11 +222,11 @@ internal class CampusViewModel(
         if (!account.value.busy) action {
             val problem = repo.sync(manual = true)
             val pending = account.value.pending
-            if (problem == null) messages.send("教务数据已同步")
+            if (problem == null) say("教务数据已同步")
             else if (problem == Problem.REDUCED) {
-                if (pending?.declined == true) messages.send("学校返回的课程仍然较少，继续使用旧课表")
+                if (pending?.declined == true) say("学校返回的课程仍然较少，继续使用旧课表")
             }
-            else if (account.value.issue == null) messages.send("部分数据未更新，请查看成绩或考试页")
+            else if (account.value.issue == null) say("部分数据未更新，请查看成绩或考试页")
         }
     }
 
@@ -212,8 +238,8 @@ internal class CampusViewModel(
         }
         action {
             val issue = repo.syncReport(kind, term, refresh)
-            if (refresh && issue == null) messages.send("${kind.title}已更新")
-            if (issue == Problem.CALENDAR) messages.send(issue.message)
+            if (refresh && issue == null) say("${kind.title}已更新")
+            if (issue == Problem.CALENDAR) say(issue.message)
         }
     }
 
@@ -224,14 +250,14 @@ internal class CampusViewModel(
 
     fun chooseStart(day: LocalDate) = action {
         repo.adjustStart(day)
-        messages.send("第一教学周已更新")
+        say("第一教学周已更新")
     }
 
     fun decide(reviewed: Pending, accept: Boolean) = action {
-        messages.send(when {
+        say(when {
             !repo.resolvePending(reviewed, accept) -> "教务结果已更新，请重新核对"
             accept -> "已换成新课表"
-            else -> "已保留旧课表，可在「我的」重新核对"
+            else -> "已保留旧课表，可在“我的”重新核对"
         })
     }
 

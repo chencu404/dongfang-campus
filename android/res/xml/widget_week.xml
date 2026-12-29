@@ -1,4 +1,4 @@
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:minWidth="250dp" android:minHeight="320dp" android:resizeMode="horizontal|vertical"
-    android:updatePeriodMillis="1800000" android:initialLayout="@layout/widget_week"
+    android:updatePeriodMillis="1800000" android:previewImage="@drawable/preview_week" android:initialLayout="@layout/widget_week"
     android:widgetCategory="home_screen"/>

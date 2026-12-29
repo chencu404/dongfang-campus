@@ -4,12 +4,12 @@ import java.time.LocalTime
 import kotlinx.serialization.Serializable
 
 @Serializable internal enum class ThemeMode(val title: String) { SYSTEM("跟随系统"), LIGHT("浅色"), DARK("深色") }
-@Serializable internal enum class Accent(val title: String) { SUNSET("暖阳"), LAKE("湖蓝"), PINE("松绿"), PLUM("梅紫") }
+@Serializable internal enum class Accent(val title: String) { EMBLEM("校徽蓝"), SUNSET("暖阳"), LAKE("湖蓝"), PINE("松绿"), PLUM("梅紫") }
 @Serializable internal enum class PeriodPlan(val title: String) { SCHOOL("学校作息"), WINTER("冬季"), SUMMER("夏季") }
 
 @Serializable
 internal enum class Module(val title: String) {
-    BRIEF("每日简报"), HERO("当前课程"), CALENDAR("日期选择"), AGENDA("当天安排"),
+    HERO("当前课程"), CALENDAR("日期选择"), BRIEF("每日简报"), AGENDA("当天安排"),
     TOMORROW("明日概览"), TASKS("近期待办"), COUNTDOWN("倒计时"), WEATHER("天气"), PET("雪团")
 }
 
@@ -33,7 +33,7 @@ internal data class WidgetOptions(
 @Serializable
 internal data class Settings(
     val mode: ThemeMode = ThemeMode.SYSTEM,
-    val accent: Accent = Accent.SUNSET,
+    val accent: Accent = Accent.EMBLEM,
     val background: Boolean = false,
     val motion: Boolean = true,
     val order: List<Module> = Module.entries,

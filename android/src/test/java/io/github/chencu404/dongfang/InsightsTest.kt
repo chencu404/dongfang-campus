@@ -118,8 +118,8 @@ class InsightsTest {
     @Test fun settingsKeepNewModulesAndRejectBrokenTimes() {
         var saved: String? = """{"order":["AGENDA","HERO"],"accent":"NOT_YET_KNOWN","plan":"WINTER"}"""
         val repo = SettingsRepository({ saved }, { saved = it })
-        assertEquals(Accent.SUNSET, repo.state.value.accent)
-        assertEquals(listOf(Module.AGENDA, Module.HERO, Module.BRIEF), repo.state.value.modules.take(3))
+        assertEquals(Accent.EMBLEM, repo.state.value.accent)
+        assertEquals(listOf(Module.AGENDA, Module.HERO, Module.CALENDAR), repo.state.value.modules.take(3))
         repo.edit { it.copy(winter = schoolTimes.map { t -> ClassTime("${t.start.plusMinutes(10)}", "${t.stop.plusMinutes(10)}") }) }
         assertEquals("08:10 – 09:45", algebra.time)
         repo.edit { it.copy(plan = PeriodPlan.SCHOOL) }

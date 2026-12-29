@@ -1,5 +1,6 @@
 package io.github.chencu404.dongfang.tools
 
+import android.annotation.SuppressLint
 import android.graphics.*
 import android.text.Layout
 import android.text.StaticLayout
@@ -8,22 +9,25 @@ import android.text.TextUtils
 import androidx.compose.ui.graphics.toArgb
 import io.github.chencu404.dongfang.model.*
 import io.github.chencu404.dongfang.ui.lessonTones
+import io.github.chencu404.dongfang.ui.paintCampus
+import io.github.chencu404.dongfang.ui.paper
 import io.github.chencu404.dongfang.ui.periodGroups
 import io.github.chencu404.dongfang.ui.tones
 
 internal data class ImageOptions(
-    val accent: Accent = Accent.SUNSET, val dark: Boolean = false, val room: Boolean = true,
+    val accent: Accent = Accent.EMBLEM, val dark: Boolean = false, val room: Boolean = true,
     val teacher: Boolean = false, val exams: Boolean = true, val weekend: Boolean = true
 )
 
 /** Draws the week without account, seat, grade or note. */
 internal object Render {
     private class Ink(val options: ImageOptions) {
-        val page = if (options.dark) 0xff161716.toInt() else 0xfffaf8f4.toInt()
-        val card = if (options.dark) 0xff222422.toInt() else Color.WHITE
-        val text = if (options.dark) 0xfff4efe9.toInt() else 0xff282925.toInt()
-        val soft = if (options.dark) 0xffc4c3bc.toInt() else 0xff686963.toInt()
-        val empty = if (options.dark) 0xff30322f.toInt() else 0xfff5f4f0.toInt()
+        private val paper = paper(options.dark)
+        val page = paper.page.toArgb()
+        val card = paper.card.toArgb()
+        val text = paper.text.toArgb()
+        val soft = paper.soft.toArgb()
+        val empty = paper.empty.toArgb()
         val main = options.accent.tones(options.dark)[0].toArgb()
         val onMain = options.accent.tones(options.dark)[1].toArgb()
     }
@@ -34,10 +38,12 @@ internal object Render {
         typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
     }
 
+    // Layout has the same values as LineBreaker, which older systems do not know.
+    @SuppressLint("WrongConstant")
     private fun Canvas.block(text: String, paint: TextPaint, x: Float, y: Float, width: Float, lines: Int,
                              center: Boolean = false): Float {
         val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, width.toInt().coerceAtLeast(1))
-            .setMaxLines(lines).setEllipsize(TextUtils.TruncateAt.END).setIncludePad(false)
+            .setMaxLines(lines).setEllipsize(TextUtils.TruncateAt.END).setIncludePad(false).setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED)
             .setAlignment(if (center) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL).build()
         save()
         translate(x, y)
@@ -50,7 +56,7 @@ internal object Render {
              width: Int, height: Int, transparentPage: Boolean = false): Bitmap {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        if (!transparentPage) canvas.drawColor(Ink(options).page)
+        if (!transparentPage) canvas.drawColor(Ink(options).card)
         drawWeek(canvas, RectF(0f, 0f, width.toFloat(), height.toFloat()), table, week, exams, personal, options)
         return bitmap
     }
@@ -60,13 +66,7 @@ internal object Render {
                   width: Int, height: Int): Bitmap {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        val (main, _, container) = options.accent.tones(options.dark)
-        canvas.drawPaint(Paint().apply {
-            shader = LinearGradient(0f, 0f, 0f, height.toFloat(), container.toArgb(), Ink(options).page, Shader.TileMode.CLAMP)
-        })
-        canvas.drawCircle(width * .82f, height * .14f, width * .16f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = main.toArgb(); alpha = 46
-        })
+        paintCampus(canvas, width, height, height * .12f, options.dark)
         drawWeek(canvas, RectF(width * .04f, height * .3f, width * .96f, height * .88f), table, week, exams, personal, options)
         return bitmap
     }

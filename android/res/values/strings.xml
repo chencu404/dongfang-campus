@@ -1,14 +1,8 @@
 <resources>
-    <string name="app_name">东方课表 · 原生</string>
+    <string name="app_name">东方课表</string>
     <string name="share_target">存为课表待办</string>
     <string name="widget_today">今日课表</string>
     <string name="widget_next">下一节课</string>
     <string name="widget_week">完整周表</string>
     <string name="widget_campus">校园综合</string>
-    <style name="CampusTheme" parent="android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#FFF9F2</item>
-        <item name="android:windowLightStatusBar">true</item>
-        <item name="android:navigationBarColor">#FFF9F2</item>
-        <item name="android:statusBarColor">@android:color/transparent</item>
-    </style>
 </resources>

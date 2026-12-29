@@ -1,8 +1,10 @@
 package io.github.chencu404.dongfang
 
+import android.app.UiModeManager
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -23,6 +25,7 @@ import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import io.github.chencu404.dongfang.model.Task
+import io.github.chencu404.dongfang.model.ThemeMode
 import io.github.chencu404.dongfang.model.newId
 import io.github.chencu404.dongfang.tools.Files
 import io.github.chencu404.dongfang.ui.*
@@ -41,10 +44,20 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val settings by model.settings.collectAsStateWithLifecycle()
+            LaunchedEffect(settings.mode) { announce(settings.mode) }
             DongfangTheme(settings) { CampusRoot(model) }
         }
         // After a rotation the same intent is delivered again, but it was already handled.
         if (savedInstanceState == null) receive(intent)
+    }
+
+    /** The system draws the first picture before the app runs. It has to know which brightness was chosen here. */
+    private fun announce(mode: ThemeMode) {
+        if (Build.VERSION.SDK_INT >= 31) getSystemService(UiModeManager::class.java).setApplicationNightMode(when (mode) {
+            ThemeMode.SYSTEM -> UiModeManager.MODE_NIGHT_AUTO
+            ThemeMode.LIGHT -> UiModeManager.MODE_NIGHT_NO
+            ThemeMode.DARK -> UiModeManager.MODE_NIGHT_YES
+        })
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -89,7 +102,18 @@ class MainActivity : ComponentActivity() {
 internal fun CampusRoot(vm: CampusViewModel) {
     val account by vm.account.collectAsStateWithLifecycle()
     val snack = remember { SnackbarHostState() }
-    LaunchedEffect(vm) { vm.notifications.collectLatest { snack.showSnackbar(it) } }
+    LaunchedEffect(vm) {
+        vm.notifications.collectLatest { message ->
+            var undone = false
+            try {
+                undone = snack.showSnackbar(message.text, if (message.undo == null) null else "撤销",
+                    duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed
+                if (undone) message.undo?.invoke()
+            } finally {
+                if (!undone) message.settled()
+            }
+        }
+    }
     LaunchedEffect(account.issue, account.masked) {
         if (account.issue != null || account.masked == null) snack.currentSnackbarData?.dismiss()
     }
@@ -107,8 +131,10 @@ internal fun CampusRoot(vm: CampusViewModel) {
                 else -> Dashboard(vm, account, snack, sample = false)
             }
         }
-        if (!inDashboard) SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
-            .padding(bottom = 84.dp).imePadding())
+        if (!inDashboard) {
+            ButtonShade()
+            Messages(snack, Modifier.align(Alignment.BottomCenter))
+        }
     }
 }
 

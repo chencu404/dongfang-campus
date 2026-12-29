@@ -30,7 +30,7 @@ data class Term(
     }
 
     val monday: LocalDate get() = LocalDate.parse(firstDay)
-    val label: String get() = "$year–${year + 1} 学年 · 第${if (semester == 1) "一" else "二"}学期"
+    val label: String get() = "$year–${year + 1} 学年 第${if (semester == 1) "一" else "二"}学期"
     fun sameAs(other: Term) = year == other.year && semester == other.semester
 
     // Floor division matters for the days immediately before the first Monday.
@@ -115,6 +115,7 @@ data class Course(
 data class Timetable(val term: Term, val courses: List<Course>) {
     init { require(courses.size <= 1000) }
     val weeks: Int get() = maxOf(term.duration, courses.maxOfOrNull { it.weeks.last() } ?: 0)
+    internal val names by lazy { courses.map { it.name }.distinct() }
     fun on(day: LocalDate): List<Course> {
         val week = term.week(day)
         return courses.filter { it.day == day.dayOfWeek.value && week in it.weeks }

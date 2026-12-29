@@ -45,7 +45,6 @@ internal fun List<ChangeLog>.plusLog(at: Long, items: List<Change>, seen: Boolea
 }
 
 private val Timetable.hours get() = courses.sumOf { it.weeks.size * (it.last - it.first + 1) }
-private val Timetable.names get() = courses.map { it.name }.toSet()
 
 /** True when over a third of class hours, or at least two and a quarter of all courses, disappeared. */
 internal fun Timetable.shrunkFrom(old: Timetable): Boolean {

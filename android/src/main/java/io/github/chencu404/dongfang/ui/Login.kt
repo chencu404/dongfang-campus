@@ -3,39 +3,37 @@ package io.github.chencu404.dongfang.ui
 import android.graphics.BitmapFactory
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.ArrowForward
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.activity.compose.LocalActivity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.*
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.chencu404.dongfang.CampusViewModel
+import io.github.chencu404.dongfang.R
 import io.github.chencu404.dongfang.data.AccountView
 import io.github.chencu404.dongfang.data.Stage
+import io.github.chencu404.dongfang.model.beijing
 import io.github.chencu404.dongfang.portal.SCHOOL_LOGIN
+import java.time.LocalDateTime
 
 @Composable
 internal fun LoginScreen(vm: CampusViewModel, account: AccountView) {
-    val dark = isSystemInDarkTheme()
     val window = LocalActivity.current?.window
     val focus = LocalFocusManager.current
     val relogin = account.masked != null
@@ -73,138 +71,140 @@ internal fun LoginScreen(vm: CampusViewModel, account: AccountView) {
             }
         }
     }
-    val sky = if (dark) listOf(Color(0xff192831), Color(0xff263d48), colors.background)
-        else listOf(Color(0xfffff7e9), Color(0xffffe1bd), colors.background)
-    Box(Modifier.fillMaxSize().background(colors.background)) {
-        Box(Modifier.fillMaxWidth().height(365.dp).background(Brush.verticalGradient(sky)))
-        Column(Modifier.align(Alignment.TopCenter).widthIn(max = 520.dp).fillMaxHeight()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
-            .imePadding().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
-            Row(Modifier.fillMaxWidth().padding(start = 23.dp, end = 14.dp, top = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                if (relogin) {
-                    TextButton(onClick = { vm.cancelLogin() }, enabled = !busy) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, Modifier.size(18.dp))
-                        Text(" 返回课表")
-                    }
-                } else Brand()
-                TextButton(onClick = { help = true }) {
-                    Icon(Icons.Outlined.Info, null, Modifier.size(17.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("登录帮助", fontSize = 13.sp)
-                }
+    val scroll = rememberScrollState()
+    val space = windowSize()
+    // A window on its side shows the campus and the form next to each other, so that the button needs no scrolling.
+    val split = space.width >= 640.dp && space.width > space.height
+    val low = !split && space.height < 480.dp
+    val now = remember { LocalDateTime.now(beijing) }
+    LightStatusIcons(split || !low && scroll.value < 200)
+
+    @Composable
+    fun Greeting(modifier: Modifier, figure: Dp) = CompositionLocalProvider(LocalContentColor provides if (low) colors.onBackground else Color.White) {
+        Column(modifier) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (relogin) IconButton({ vm.cancelLogin() }, enabled = !busy) { Icon(Glyphs.Back, "返回课表") }
+                Spacer(Modifier.weight(1f))
+                TextButton({ help = true }, colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current)) { Text("登录帮助") }
             }
-            CampusScene(Modifier.fillMaxWidth().aspectRatio(390f / 172f))
-            Surface(Modifier.fillMaxWidth().padding(horizontal = 17.dp), shape = RoundedCornerShape(26.dp),
-                color = colors.surface, shadowElevation = 1.dp) {
-                Column(Modifier.padding(horizontal = 21.dp, vertical = 22.dp)) {
-                    Text(if (relogin) "重新登录" else "教务登录",
-                        fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(5.dp))
-                    Text(if (relogin) "使用原账号 ${account.masked} 继续同步" else "同步个人课表、成绩与考试安排",
-                        fontSize = 14.sp, color = colors.onSurfaceVariant, lineHeight = 21.sp)
-                    Spacer(Modifier.height(18.dp))
-                    val boxColors = OutlinedTextFieldDefaults.colors(
-                        unfocusedBorderColor = colors.outlineVariant, focusedBorderColor = colors.primary,
-                        unfocusedContainerColor = colors.surfaceVariant, focusedContainerColor = colors.surface,
-                        unfocusedPlaceholderColor = colors.onSurfaceVariant)
-                    OutlinedTextField(
-                        student, { if (it.length <= 32) student = it.trim(); inputError = null },
-                        Modifier.fillMaxWidth().testTag("student"), singleLine = true, enabled = !busy,
-                        placeholder = { Text("学号") }, leadingIcon = { Icon(Icons.Outlined.Person, "学号") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii,
-                            autoCorrectEnabled = false, imeAction = ImeAction.Next),
-                        keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Down) }),
-                        shape = ButtonShape, colors = boxColors
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
-                        password, { if (it.length <= 128) password = it; inputError = null },
-                        Modifier.fillMaxWidth().testTag("password"), singleLine = true, enabled = !busy,
-                        placeholder = { Text("教务密码") }, leadingIcon = { Icon(Icons.Outlined.Lock, "教务密码") },
-                        trailingIcon = {
-                            TextButton(onClick = { showPassword = !showPassword }, enabled = !busy) {
-                                Text(if (showPassword) "隐藏" else "显示", fontSize = 13.sp)
-                            }
-                        },
-                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false,
-                            imeAction = if (vm.challenge == null) ImeAction.Done else ImeAction.Next),
-                        keyboardActions = KeyboardActions(
-                            onDone = { submit() }, onNext = { focus.moveFocus(FocusDirection.Down) }),
-                        shape = ButtonShape, colors = boxColors
-                    )
-                    vm.challenge?.let { image ->
-                        Spacer(Modifier.height(12.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedTextField(code, { code = it.take(16) }, Modifier.weight(1f).testTag("captcha"),
-                                enabled = !busy, singleLine = true, shape = ButtonShape, colors = boxColors,
-                                placeholder = { Text("验证码") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii,
-                                    autoCorrectEnabled = false, imeAction = ImeAction.Done),
-                                keyboardActions = KeyboardActions(onDone = { submit() }))
-                            val bitmap = remember(image) {
-                                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                                BitmapFactory.decodeByteArray(image, 0, image.size, bounds)
-                                if (bounds.outWidth in 1..1500 && bounds.outHeight in 1..600)
-                                    BitmapFactory.decodeByteArray(image, 0, image.size)?.asImageBitmap() else null
-                            }
-                            Column(Modifier.clickable(enabled = !busy, onClick = vm::refreshCode),
-                                horizontalAlignment = Alignment.CenterHorizontally) {
-                                if (bitmap != null) Image(bitmap, "学校验证码", Modifier.size(110.dp, 44.dp))
-                                Text("换一张", fontSize = 12.sp, color = colors.primary)
-                            }
-                        }
-                    }
-                    val problem = inputError ?: vm.loginError?.message
-                    if (!problem.isNullOrBlank() && !vm.sending) {
-                        Spacer(Modifier.height(12.dp))
-                        Notice(problem, error = true)
-                    }
-                    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("自动同步教务数据", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                            Text("登录有效时定期更新", color = colors.onSurfaceVariant, fontSize = 12.sp)
-                        }
-                        Switch(checked = automatic, onCheckedChange = { automatic = it },
-                            enabled = !busy, modifier = Modifier.testTag("automatic"))
-                    }
-                    Button(onClick = submit,
-                        Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("submit"),
-                        enabled = !busy, shape = ButtonShape) {
-                        if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Text(when {
-                            account.stage == Stage.SYNC -> "  正在获取课表…"
-                            account.stage == Stage.GRADES -> "  正在查询成绩…"
-                            account.stage == Stage.EXAMS -> "  正在查询考试…"
-                            vm.updatingCode -> "  更新验证码…"
-                            vm.sending -> "  正在登录…"
-                            else -> "登录并同步"
-                        }, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                        if (!busy) {
-                            Spacer(Modifier.width(8.dp))
-                            Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(19.dp))
-                        }
-                    }
-                    Spacer(Modifier.height(15.dp))
-                    Row(Modifier.align(Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Lock, null, Modifier.size(14.dp), tint = colors.onSurfaceVariant)
-                        Spacer(Modifier.width(5.dp))
-                        Text("直连学校教务系统 · 不保存密码", fontSize = 12.sp, color = colors.onSurfaceVariant)
-                    }
+            if (low) Heading("东方课表", Modifier.padding(start = 24.dp, bottom = 6.dp))
+            else Row(Modifier.padding(start = 24.dp).then(if (split) Modifier.weight(1f) else Modifier.heightIn(min = 208.dp).height(IntrinsicSize.Min))) {
+                // The space below keeps the white text off the snow.
+                Column(Modifier.weight(1f).padding(top = 4.dp, bottom = 70.dp)) {
+                    Text("东方课表", style = type.displaySmall, maxLines = 1, softWrap = false)
+                    Text("黑龙江东方学院\n课表、成绩和考试", Modifier.padding(top = 4.dp), style = type.bodyMedium)
                 }
+                // The character stands in the snow, in front of the campus.
+                Image(painterResource(R.drawable.mascot), null, Modifier.align(Alignment.Bottom).padding(end = 14.dp).size(figure))
             }
-            if (!relogin) {
-                TextButton(onClick = { vm.cancelLogin(preview = true) }, enabled = !busy,
-                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 12.dp)
-                        .testTag("preview")) {
-                    Icon(Icons.Outlined.DateRange, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(7.dp))
-                    Text("先看示例课表", fontWeight = FontWeight.Medium)
-                }
-            }
-            Spacer(Modifier.height(12.dp))
         }
+    }
+
+    @Composable
+    fun Form(modifier: Modifier, arrangement: Arrangement.Vertical = Arrangement.Top) = Column(modifier, arrangement) {
+        Text(if (relogin) "重新登录" else "用教务账号登录", style = type.titleLarge)
+        Text(if (relogin) "使用原账号 ${account.masked} 继续同步" else "密码只发给学校教务系统，不会保存。", Modifier.padding(top = 3.dp),
+            style = type.bodyMedium, color = colors.onSurfaceVariant)
+        Spacer(Modifier.height(16.dp))
+        val boxColors = OutlinedTextFieldDefaults.colors(
+            unfocusedBorderColor = colors.outlineVariant, focusedBorderColor = colors.primary,
+            unfocusedContainerColor = colors.surface, focusedContainerColor = colors.surface, disabledContainerColor = colors.surface,
+            unfocusedLabelColor = colors.onSurfaceVariant)
+        OutlinedTextField(
+            student, { if (it.length <= 32) student = it.trim(); inputError = null },
+            Modifier.fillMaxWidth().testTag("student"), singleLine = true, enabled = !busy,
+            label = { Text("学号") }, leadingIcon = { Icon(Glyphs.Mine, null) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii,
+                autoCorrectEnabled = false, imeAction = ImeAction.Next),
+            keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Down) }),
+            shape = ButtonShape, colors = boxColors
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            password, { if (it.length <= 128) password = it; inputError = null },
+            Modifier.fillMaxWidth().testTag("password"), singleLine = true, enabled = !busy,
+            label = { Text("教务密码") }, leadingIcon = { Icon(Glyphs.Lock, null) },
+            trailingIcon = {
+                IconButton({ showPassword = !showPassword }, enabled = !busy) {
+                    Icon(if (showPassword) Glyphs.Eye else Glyphs.EyeOff, if (showPassword) "隐藏密码" else "显示密码")
+                }
+            },
+            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false,
+                imeAction = if (vm.challenge == null) ImeAction.Done else ImeAction.Next),
+            keyboardActions = KeyboardActions(
+                onDone = { submit() }, onNext = { focus.moveFocus(FocusDirection.Down) }),
+            shape = ButtonShape, colors = boxColors
+        )
+        vm.challenge?.let { image ->
+            Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(code, { code = it.take(16) }, Modifier.weight(1f).testTag("captcha"),
+                    enabled = !busy, singleLine = true, shape = ButtonShape, colors = boxColors,
+                    label = { Text("验证码") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii,
+                        autoCorrectEnabled = false, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submit() }))
+                val bitmap = remember(image) {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(image, 0, image.size, bounds)
+                    if (bounds.outWidth in 1..1500 && bounds.outHeight in 1..600)
+                        BitmapFactory.decodeByteArray(image, 0, image.size)?.asImageBitmap() else null
+                }
+                Column(Modifier.clip(CellShape).clickable(enabled = !busy, onClick = vm::refreshCode).padding(4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (bitmap != null) Image(bitmap, "学校验证码", Modifier.size(110.dp, 44.dp))
+                    Text("换一张", style = type.labelMedium, color = colors.primary)
+                }
+            }
+        }
+        val problem = inputError ?: vm.loginError?.message
+        if (!problem.isNullOrBlank() && !vm.sending) {
+            Spacer(Modifier.height(12.dp))
+            Notice(problem, error = true)
+        }
+        SwitchRow("自动同步", automatic, "登录有效时约每 6 小时更新一次", "automatic", enabled = !busy) { automatic = it }
+        Button(submit, Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(min = 54.dp).testTag("submit"), !busy, ButtonShape) {
+            if (busy) {
+                CircularProgressIndicator(Modifier.size(18.dp), LocalContentColor.current, 2.dp)
+                Spacer(Modifier.width(10.dp))
+            }
+            Text(when {
+                account.stage == Stage.SYNC -> "正在获取课表…"
+                account.stage == Stage.GRADES -> "正在查询成绩…"
+                account.stage == Stage.EXAMS -> "正在查询考试…"
+                vm.updatingCode -> "正在更新验证码…"
+                vm.sending -> "正在登录…"
+                else -> "登录并同步"
+            }, style = type.titleMedium)
+        }
+        if (!relogin) TextButton({ vm.cancelLogin(preview = true) }, Modifier.fillMaxWidth().padding(top = 6.dp).heightIn(min = 48.dp).testTag("preview"), !busy) {
+            Text("先看示例课表", style = type.titleSmall)
+        }
+        Caption("独立开发，不是学校官方应用。", Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp))
+    }
+
+    if (split) Box(Modifier.fillMaxSize()) {
+        val panel = minOf(space.width * .5f, 440.dp)
+        CampusScene(now, Modifier.matchParentSize().bottomInset(), company = true, aside = panel)
+        Row(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f).fillMaxHeight().bottomInset()) {
+                Greeting(Modifier.fillMaxSize().edges(WindowInsetsSides.Start + WindowInsetsSides.Top),
+                    minOf(space.height * .5f, (space.width - panel) * .5f, 340.dp))
+                SnowBank(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(22.dp))
+            }
+            // Below the status bar, whose icons are white because of the sky.
+            Surface(Modifier.width(panel).fillMaxHeight().statusBarsPadding(), RoundedCornerShape(topStart = 28.dp), colors.background) {
+                Form(Modifier.fillMaxSize().edges(WindowInsetsSides.End).imePadding().verticalScroll(scroll).navigationBarsPadding()
+                    .padding(horizontal = 28.dp, vertical = 16.dp), Arrangement.Center)
+            }
+        }
+    } else Column(Modifier.fillMaxSize().edges().imePadding().verticalScroll(scroll), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.fillMaxWidth()) {
+            if (!low) CampusScene(now, Modifier.matchParentSize(), company = true)
+            Greeting(Modifier.align(Alignment.TopCenter).widthIn(max = 520.dp).fillMaxWidth().edges(WindowInsetsSides.Top), 190.dp)
+            if (!low) SnowBank(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(22.dp))
+        }
+        Form(Modifier.widthIn(max = 520.dp).fillMaxWidth().padding(horizontal = 24.dp).navigationBarsPadding().padding(bottom = 18.dp))
     }
     if (help) LoginHelp { help = false }
 }
@@ -213,15 +213,13 @@ internal fun LoginScreen(vm: CampusViewModel, account: AccountView) {
 internal fun LoginHelp(close: () -> Unit) {
     val handler = LocalUriHandler.current
     var error by remember { mutableStateOf(false) }
-    AlertDialog(onDismissRequest = close, title = { Text("登录帮助") }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("使用黑龙江东方学院教务系统的学号和密码。忘记密码、需要短信确认或账号受限时，请在学校官方入口处理。")
-            Text("东方课表是独立第三方应用。登录信息通过 HTTPS 直接发送至 jw.hljeu.edu.cn，不会保存密码。课表、成绩、考试与会话加密存放在本机，退出后清除。")
-            Text("登录成功后立即同步课表和本学期成绩、考试安排。开启自动同步后，每隔约 6 小时尝试更新，实际时间由系统安排。登录过期时可继续离线查看已同步数据。")
-            if (error) Text("未找到浏览器，请手动访问 jw.hljeu.edu.cn。", color = colors.error)
-        }
-    }, confirmButton = { TextButton(onClick = close) { Text("知道了") } },
-        dismissButton = { TextButton(onClick = {
-            runCatching { handler.openUri(SCHOOL_LOGIN) }.onFailure { error = true }
-        }) { Text("学校教务入口") } })
+    Sheet("登录帮助", close, bottom = {
+        Button({ runCatching { handler.openUri(SCHOOL_LOGIN) }.onFailure { error = true } }, Modifier.fillMaxWidth().heightIn(min = 50.dp),
+            shape = ButtonShape) { Text("打开学校教务入口") }
+    }) {
+        IconLine(Glyphs.Mine, "使用教务系统的学号和密码", "忘记密码、需要短信确认或账号受限时，请在学校官方入口处理。")
+        IconLine(Glyphs.Lock, "密码不会保存", "东方课表是独立第三方应用。登录信息通过 HTTPS 直接发送至 jw.hljeu.edu.cn，课表、成绩、考试与会话加密存放在本机，退出后清除。")
+        IconLine(Glyphs.Sync, "登录后立即同步", "开启自动同步后每隔约 6 小时尝试更新，实际时间由系统安排。登录过期时可继续离线查看已同步的数据。")
+        if (error) Notice("未找到浏览器，请手动访问 jw.hljeu.edu.cn。", error = true)
+    }
 }

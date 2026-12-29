@@ -17,7 +17,7 @@ internal enum class ReportKind(val title: String) {
 internal data class StudyTerm(val year: Int, val semester: Int) {
     init { require(year in 2000..2099 && semester in 1..2) }
     val code get() = if (semester == 1) "3" else "12"
-    val label get() = "$year–${year + 1} 学年 · 第${if (semester == 1) "一" else "二"}学期"
+    val label get() = "$year–${year + 1} 学年 第${if (semester == 1) "一" else "二"}学期"
     val key get() = "$year-$semester"
     fun previous() = if (semester == 2) copy(semester = 1) else StudyTerm(year - 1, 2)
     fun choices(): List<StudyTerm> = generateSequence(this) {

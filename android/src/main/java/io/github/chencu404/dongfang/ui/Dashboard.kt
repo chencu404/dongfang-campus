@@ -1,21 +1,19 @@
 package io.github.chencu404.dongfang.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.*
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.List
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.chencu404.dongfang.CampusViewModel
 import io.github.chencu404.dongfang.data.AccountView
@@ -24,10 +22,12 @@ import java.time.*
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 
-private val names = listOf("今日", "周课表", "成绩", "考试", "我的")
-private val icons = listOf(Icons.Outlined.Home, Icons.Outlined.DateRange, Icons.AutoMirrored.Outlined.List,
-    Icons.Outlined.Edit, Icons.Outlined.Person)
+private val tabs = listOf(
+    Tab("今日", Glyphs.Today, Glyphs.TodayOn), Tab("课表", Glyphs.Week, Glyphs.WeekOn),
+    Tab("成绩", Glyphs.Grades, Glyphs.GradesOn), Tab("考试", Glyphs.Exams, Glyphs.ExamsOn),
+    Tab("我的", Glyphs.Mine, Glyphs.MineOn))
 internal val weekdayNames = "一二三四五六日"
 internal fun dateText(date: LocalDate) = "${date.monthValue}月${date.dayOfMonth}日"
 internal fun stamp(time: Long): String = when (time) {
@@ -44,6 +44,11 @@ internal data class Scene(
     val today: LocalDate get() = now.toLocalDate()
 }
 
+/** Ways to get somewhere else, shared by the tabs and by the pages above them. */
+internal class Nav(val open: (Page) -> Unit, val back: () -> Unit, val tab: (Int) -> Unit, val edit: (Edit) -> Unit)
+
+private data class Route(val depth: Int, val page: Page?)
+
 @Composable
 internal fun Dashboard(vm: CampusViewModel, account: AccountView, snack: SnackbarHostState, sample: Boolean) {
     val now by produceState(initialValue = LocalDateTime.now(beijing)) {
@@ -58,24 +63,19 @@ internal fun Dashboard(vm: CampusViewModel, account: AccountView, snack: Snackba
     val weather by vm.weather.state.collectAsStateWithLifecycle()
     val table = if (sample) remember(today) { example(today) } else account.table
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    var page by rememberSaveable { mutableStateOf<Page?>(null) }
+    val pages = rememberSaveable(saver = listSaver({ list -> list.map { it.name } }, { names ->
+        mutableStateListOf<Page>().apply { addAll(names.map(Page::valueOf)) }
+    })) { mutableStateListOf<Page>() }
     val current = if (sample) table?.term?.studyTerm else account.currentTerm
     var maskGrades by rememberSaveable { mutableStateOf(false) }
     var gradeIndex by rememberSaveable(current?.key) { mutableIntStateOf(0) }
     var examIndex by rememberSaveable(current?.key) { mutableIntStateOf(0) }
-    val kind = when (tab) { 2 -> ReportKind.GRADES; 3 -> ReportKind.EXAMS; else -> null }.takeIf { page == null }
     val choices = remember(current) { current?.choices().orEmpty() }
-    val selectedTerm = choices.getOrNull(if (tab == 2) gradeIndex else examIndex) ?: current
     fun request(which: ReportKind?, semester: StudyTerm?, force: Boolean) {
-        if (sample || account.busy) return
+        if (sample) { if (force) vm.notify("示例不会同步，登录后可以使用"); return }
+        if (account.busy) return
         if (which != null && semester != null) vm.syncReport(which, semester, force)
         else if (force) vm.sync()
-    }
-    fun showTab(index: Int) {
-        if (index == 2) request(ReportKind.GRADES, choices.getOrNull(gradeIndex), false)
-        if (index == 3) request(ReportKind.EXAMS, choices.getOrNull(examIndex), false)
-        page = null
-        tab = index
     }
     val examReport = if (sample) remember(current, today) {
         current?.let { exampleReport(ReportKind.EXAMS, it, it, today) }
@@ -101,148 +101,129 @@ internal fun Dashboard(vm: CampusViewModel, account: AccountView, snack: Snackba
         logs = items
         items.maxOfOrNull { it.at }?.let(vm::changesSeen)
     }
-    fun inspect(plan: Plan, day: LocalDate) = when (plan) {
-        is Lesson -> selected = listOf(Session(plan, day))
-        is Sitting -> selectedExams = listOf(plan.exam)
-        is Event -> editing = Edit.Item(plan.entry, day)
+    val holder = rememberSaveableStateHolder()
+    // A page that was closed starts afresh the next time, while the tabs keep their position.
+    fun back() { pages.removeLastOrNull()?.let { holder.removeState("page${it.name}") } }
+    fun showTab(index: Int) {
+        if (index == 0) date = today
+        if (index == 2) request(ReportKind.GRADES, choices.getOrNull(gradeIndex), false)
+        if (index == 3) request(ReportKind.EXAMS, choices.getOrNull(examIndex), false)
+        while (pages.isNotEmpty()) back()
+        tab = index
     }
-    LaunchedEffect(settings.weather, today) { vm.refreshWeather() }
-    LaunchedEffect(vm.draft, sample) { if (vm.draft != null && !sample) page = Page.TASKS }
-    BackHandler(page != null || tab != 0 || sample) {
-        if (page != null) page = null else if (tab != 0) tab = 0 else vm.cancelLogin()
-    }
-    Scaffold(
-        containerColor = if (settings.background) Color.Transparent else colors.background,
-        bottomBar = {
-            Column {
-                SnackbarHost(snack)
-                NavigationBar(containerColor = colors.surface, tonalElevation = 0.dp) {
-                    names.forEachIndexed { index, name ->
-                        NavigationBarItem(
-                            selected = tab == index, onClick = {
-                                if (index == 0) date = today
-                                showTab(index)
-                            }, icon = { Icon(icons[index], null) }, label = { Text(name) },
-                            modifier = Modifier.testTag("tab$index"),
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = colors.primary, selectedTextColor = colors.primary,
-                                indicatorColor = colors.primaryContainer)
-                        )
-                    }
-                }
-            }
+    fun inspect(plan: Plan, day: LocalDate) {
+        when (plan) {
+            is Lesson -> selected = listOf(Session(plan, day))
+            is Sitting -> selectedExams = listOf(plan.exam)
+            is Event -> editing = Edit.Item(plan.entry, day)
         }
-    ) { insets ->
-        Box(Modifier.fillMaxSize().padding(insets), contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.widthIn(max = 800.dp).fillMaxSize()
-                .verticalScroll(key(tab, page, if (kind != null) selectedTerm else null) { rememberScrollState() })
-                .padding(horizontal = 16.dp).padding(top = 14.dp, bottom = 26.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Brand(Modifier.weight(1f))
-                    if (page == null) IconButton({ page = Page.SEARCH }, Modifier.testTag("search")) {
-                        Icon(Icons.Outlined.Search, "搜索")
-                    }
-                    when {
-                        sample -> TextButton(onClick = vm::showLogin) { Text("去登录") }
-                        account.busy -> CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
-                        !account.connected -> TextButton(onClick = vm::showLogin) { Text("重新登录") }
-                        else -> FilledTonalIconButton(onClick = { request(kind, selectedTerm, true) },
-                            modifier = Modifier.testTag("refresh"),
-                            colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = colors.primaryContainer)) {
-                            Icon(Icons.Outlined.Refresh, "立即同步", tint = colors.primary)
-                        }
-                    }
-                }
-                when {
-                    sample -> Notice(if (kind == null) "示例课表 · 仅供体验" else "示例数据 · 仅供体验")
-                    account.busy -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                    account.issue != null && (kind == null || !account.connected || current == null) -> Notice(account.issue.message, true,
-                        if (account.connected) "重试" else "登录", vm::sync)
-                }
-                if (!sample && kind == null && table != null) {
-                    val pending = account.pending
-                    val unseen = account.changes.filter { !it.seen }
-                    if (pending != null && !pending.declined) {
-                        Notice("学校返回的课程明显变少，暂未替换。当前显示旧课表。", true, "核对") { review = pending }
-                    } else if (unseen.isNotEmpty()) {
-                        Notice("课表有 ${unseen.sumOf { it.items.size }} 处变动，已更新。", action = "查看") { openLogs(unseen) }
-                    }
-                }
-                if (kind == null && table != null && table.term.source == CalendarSource.ESTIMATE && !sample) {
-                    Notice("开学日期为推算值，请对照校历。", action = "校准") { calendar = true }
-                }
-                val opened = page
-                // Courses read their times from the active period plan, so a new plan redraws the content.
-                // The page that edits the plan keeps its own state.
-                key(if (opened == Page.PERIODS) null else settings.times) { when {
-                    opened != null -> PageHost(opened, scene, { page = null }, { page = it }, { showTab(it) }) { editing = it }
-                    tab == 4 -> {
-                        AccountPanel(vm, account, sample, table, { review = it }, { openLogs(account.changes) }) { calendar = true }
-                        ToolGrid(sample) { page = it }
-                    }
-                    kind != null && current != null && selectedTerm != null -> key(kind, selectedTerm) {
-                        ReportPanel(kind, current, selectedTerm, account, sample, now, table,
-                            maskGrades, { maskGrades = !maskGrades }, select = { index ->
+    }
+    // A second tap on the open tab returns to its beginning, as in most apps.
+    val again = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
+    val nav = Nav({ if (pages.lastOrNull() != it) pages += it }, ::back, ::showTab) { editing = it }
+    LaunchedEffect(settings.weather, today) { vm.refreshWeather() }
+    LaunchedEffect(vm.draft, sample) {
+        val draft = vm.draft
+        if (draft != null && !sample) {
+            nav.open(Page.TASKS)
+            editing = Edit.Todo(draft, true)
+            vm.draft = null
+        }
+    }
+    BackHandler(pages.isNotEmpty() || tab != 0 || sample) {
+        if (pages.isNotEmpty()) back() else if (tab != 0) tab = 0 else vm.cancelLogin()
+    }
+
+    /** What needs attention, above the content of a tab. */
+    @Composable
+    fun Banner(kind: ReportKind?) {
+        when {
+            sample -> Notice(if (kind == null) "示例课表，仅供体验" else "示例数据，仅供体验", action = "去登录", onClick = vm::showLogin)
+            account.busy -> Unit
+            !account.connected -> Notice(account.issue?.message ?: "登录已过期，正在显示本机记录。", true, "重新登录", vm::showLogin)
+            account.issue != null && (kind == null || current == null) -> Notice(account.issue.message, true, "重试", vm::sync)
+        }
+        if (sample || kind != null || table == null) return
+        val pending = account.pending
+        val unseen = account.changes.filter { !it.seen }
+        if (pending != null && !pending.declined) {
+            Notice("学校返回的课程明显变少，暂未替换。当前显示旧课表。", true, "核对") { review = pending }
+        } else if (unseen.isNotEmpty()) {
+            Notice("课表有 ${unseen.sumOf { it.items.size }} 处变动，已更新。", action = "查看") { openLogs(unseen) }
+        }
+        if (table.term.source == CalendarSource.ESTIMATE) Notice("开学日期为推算值，请对照校历。", action = "校准") { calendar = true }
+    }
+
+    val side = sideTabs()
+    @Composable
+    fun Home() = TabFrame(tabs, tab, side, { index ->
+        if (index != tab) showTab(index) else {
+            if (index == 0) date = today
+            if (index == 1) chosenWeek = table?.term?.week(today)?.takeIf { it in span }
+            again.tryEmit(Unit)
+        }
+    }) {
+        holder.SaveableStateProvider("tab$tab") {
+            val stale = !sample && examReport?.issue != null
+            when (tab) {
+                0 -> TodayTab(scene, span, date, { date = it }, nav, ::inspect, { chosenWeek = table?.term?.week(it); tab = 1 },
+                    weather, stale && date in examDays, { request(null, null, true) }, again) { Banner(null) }
+                1 -> WeekTab(scene, span, week, { chosenWeek = it }, { date = it; tab = 0 }, { selected = it }, { plans, day ->
+                    val sittings = plans.filterIsInstance<Sitting>()
+                    if (plans.size == 1) inspect(plans.single(), day)
+                    else if (sittings.size == plans.size) selectedExams = sittings.map { it.exam }
+                    else { date = day; tab = 0 }
+                }, nav, stale && table != null && examDays.any { table.term.week(it) == week },
+                    { request(null, null, true) }) { Banner(null) }
+                2, 3 -> {
+                    val kind = if (tab == 2) ReportKind.GRADES else ReportKind.EXAMS
+                    val term = choices.getOrNull(if (tab == 2) gradeIndex else examIndex) ?: current
+                    key(kind, term) {
+                        ReportTab(kind, current, term, choices, scene, maskGrades, { maskGrades = !maskGrades }, { index ->
                             if (kind == ReportKind.GRADES) gradeIndex = index else examIndex = index
                             request(kind, choices[index], false)
-                        }, refresh = { request(kind, selectedTerm, true) })
+                        }, { request(kind, term, true) }, again) { Banner(kind) }
                     }
-                    kind != null -> Panel {
-                        Text("暂时无法确定本学期，请先同步教务数据。")
-                        TextButton(onClick = vm::sync, enabled = !account.busy) { Text("重新同步") }
-                    }
-                    table == null -> Panel {
-                        Text(if (account.busy) "正在同步个人课表" else "还没有本机课表",
-                            fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                        Text("同步成功后，断网也可以查看。", Modifier.padding(top = 8.dp),
-                            color = colors.onSurfaceVariant)
-                        if (!account.busy) Button(onClick = vm::sync,
-                            modifier = Modifier.fillMaxWidth().padding(top = 16.dp), shape = ButtonShape) {
-                            Text(if (account.connected) "重新同步" else "重新登录")
-                        }
-                    }
-                    tab == 0 -> DayPanel(scene, table, span, date, { date = it }, ::inspect, {
-                        chosenWeek = table.term.week(it)
-                        tab = 1
-                    }, { editing = Edit.Item(null, it) }, { page = it }, { finishTask(vm, it, today) }, weather)
-                    else -> WeekPanel(table, exams, personal, settings.week, span, week, today, { chosenWeek = it },
-                        { day -> date = day; tab = 0 }, { selected = it }, { plans, day ->
-                            val sittings = plans.filterIsInstance<Sitting>()
-                            if (plans.size == 1) inspect(plans.single(), day)
-                            else if (sittings.size == plans.size) selectedExams = sittings.map { it.exam }
-                            else { date = day; tab = 0 }
-                        }) { if (it.lesson.move == null) editing = Edit.Shift(it) else selected = listOf(it) }
-                } }
-                if (page == null && !sample && table != null && examReport?.issue != null && when (tab) {
-                        0 -> date in examDays
-                        1 -> examDays.any { table.term.week(it) == week }
-                        else -> false
-                    }) {
-                    Text("考试安排为上次同步的记录，可能已有变动，请以教务通知为准。",
-                        fontSize = 12.sp, lineHeight = 18.sp, color = colors.onSurfaceVariant)
                 }
-                if (page == null && !sample && tab < 2 && account.updated != 0L) {
-                    Text("上次同步  ${stamp(account.updated)}  ·  北京时间",
-                        Modifier.align(Alignment.CenterHorizontally),
-                        fontSize = 12.sp, color = colors.onSurfaceVariant)
-                }
+                else -> MineTab(scene, nav, { review = it }, { openLogs(account.changes) }, { calendar = true }, again)
             }
         }
     }
-    if (selected.isNotEmpty()) LessonDialog(selected, { selected = emptyList() }, { selected = emptyList(); editing = it }) { move ->
+
+    Box(Modifier.fillMaxSize()) {
+        AnimatedContent(Route(pages.size, pages.lastOrNull()), Modifier.fillMaxSize(), transitionSpec = {
+            val forward = targetState.depth > initialState.depth
+            if (!settings.motion) ContentTransform(EnterTransition.None, ExitTransition.None, targetState.depth.toFloat(), null)
+            else ContentTransform(slideInHorizontally(tween(260)) { if (forward) it else -it / 4 },
+                slideOutHorizontally(tween(260)) { if (forward) -it / 4 else it }, targetState.depth.toFloat(), null)
+        }, label = "page") { route ->
+            // Courses read their times from the active period plan, so a new plan redraws the content.
+            // The page that edits the plan keeps its own state.
+            key(if (route.page == Page.PERIODS) null else settings.times) {
+                if (route.page == null) Home()
+                else Box(Modifier.background(colors.background).edges()) {
+                    holder.SaveableStateProvider("page${route.page.name}") { PageHost(route.page, scene, nav) }
+                }
+            }
+        }
+        Messages(snack, Modifier.align(Alignment.BottomCenter).testTag("messages"), when {
+            pages.isEmpty() && !side -> 66.dp
+            pages.lastOrNull() == Page.TASKS -> 84.dp
+            else -> 12.dp
+        })
+    }
+    if (selected.isNotEmpty()) LessonSheet(selected, { selected = emptyList() }, { selected = emptyList(); editing = it }) { move ->
         vm.edit("已撤销调课") { p -> p.copy(moves = p.moves.filterNot { it.id == move.id }) }
         selected = emptyList()
     }
-    if (selectedExams.isNotEmpty()) ExamDialog(selectedExams, secure = !sample) { selectedExams = emptyList() }
-    if (table != null) EditHost(editing, scene, table) { editing = null }
+    if (selectedExams.isNotEmpty()) ExamSheet(selectedExams, secure = !sample) { selectedExams = emptyList() }
+    EditHost(editing, scene) { editing = null }
     val reviewing = review
-    if (reviewing != null && table != null) ReviewDialog(table, reviewing, !account.busy, { review = null }) {
+    if (reviewing != null && table != null) ReviewSheet(table, reviewing, !account.busy, { review = null }) {
         vm.decide(reviewing, it)
         review = null
     }
-    if (logs.isNotEmpty()) ChangeLogDialog(logs) { logs = emptyList() }
+    if (logs.isNotEmpty()) ChangeLogSheet(logs) { logs = emptyList() }
     if (calendar && table != null) CalendarDialog(table.term, { calendar = false }) {
         vm.chooseStart(it)
         calendar = false
@@ -250,23 +231,23 @@ internal fun Dashboard(vm: CampusViewModel, account: AccountView, snack: Snackba
 }
 
 @Composable
-private fun EditHost(edit: Edit?, scene: Scene, table: Timetable, close: () -> Unit) {
+private fun EditHost(edit: Edit?, scene: Scene, close: () -> Unit) {
     val vm = scene.vm
+    if (edit is Edit.Todo) return key(edit.task.id) { TaskForm(edit.task, scene, edit.fresh, close) }
+    val table = scene.table ?: return
     when (edit) {
-        null -> Unit
-        is Edit.Course -> StyleDialog(edit.name, scene.personal.styles[edit.name] ?: Style(), close) { style ->
-            vm.edit(if (style.hidden) "已隐藏，可在「我的」中恢复" else "已保存") { it.with(edit.name, style) }
+        is Edit.Course -> StyleForm(edit.name, scene.personal.styles[edit.name] ?: Style(), close) { style ->
+            vm.edit(if (style.hidden) "已隐藏，可在“课程调整”中恢复" else "已保存") { it.with(edit.name, style) }
             close()
         }
-        is Edit.Shift -> ShiftDialog(edit.session, table, scene.exams, scene.personal, close) { move ->
-            vm.edit("已调整本次上课，点课程可撤销") { it.with(move) }
+        is Edit.Shift -> ShiftForm(edit.session, table, scene.exams, scene.personal, close) { move ->
+            vm.edit("已调整本次上课") { it.with(move) }
             close()
         }
-        is Edit.Item -> EntryDialog(edit.entry, edit.date, table, scene.exams, scene.personal, close, { entry ->
-            vm.edit("已删除") { p -> p.copy(entries = p.entries.filterNot { it.id == entry.id }) }
+        is Edit.Item -> EntryForm(edit, table, scene.exams, scene.personal, close, { entry ->
+            vm.edit("已删除“${entry.name}”") { p -> p.copy(entries = p.entries.filterNot { it.id == entry.id }) }
             close()
         }) { entry -> vm.edit("已保存") { it.with(entry) }; close() }
-        is Edit.Homework -> TaskDialog(Task(newId(), "作业", course = edit.course,
-            due = scene.today.plusDays(7).toString()), scene, true, close)
+        else -> Unit
     }
 }

@@ -1,0 +1,10 @@
+<resources>
+    <!-- The page colour of Design.kt. It is all there is to see until the app draws. -->
+    <color name="page">#F3F6FB</color>
+    <style name="CampusTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/page</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">@color/page</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+    </style>
+</resources>

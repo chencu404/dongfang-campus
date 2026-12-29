@@ -108,3 +108,24 @@ internal data class Personal(
 
     override fun toString() = "Personal(<redacted>)"
 }
+
+/** Reverts what one edit did to a list. An item that was changed again afterwards stays as it is. */
+private fun <T, K> List<T>.back(old: List<T>, new: List<T>, key: (T) -> K): List<T> {
+    val was = old.associateBy(key)
+    val then = new.associateBy(key)
+    val current = associateBy(key)
+    fun revert(k: K) = was[k] != then[k] && current[k] == then[k]
+    return mapNotNull { if (revert(key(it))) was[key(it)] else it } +
+        old.filter { key(it) !in current && revert(key(it)) }
+}
+
+/** Takes back the edit that turned [before] into [after], without touching later edits. */
+internal fun Personal.undo(before: Personal, after: Personal): Personal = if (this == after) before else Personal(
+    entries.back(before.entries, after.entries) { it.id },
+    styles.toList().back(before.styles.toList(), after.styles.toList()) { it.first }.toMap(),
+    moves.back(before.moves, after.moves) { it.id },
+    rules.back(before.rules, after.rules) { it.date }.sortedBy { it.date },
+    tasks.back(before.tasks, after.tasks) { it.id },
+    countdowns.back(before.countdowns, after.countdowns) { it.id },
+    friends.back(before.friends, after.friends) { it.id }
+)

@@ -89,4 +89,20 @@ class AgendaTest {
         assertEquals(today, empty.focus(today))
         assertEquals(later, empty.focus(today, listOf(later)))
     }
+
+    @Test fun coursesOfOneTimetableGetDifferentColours() {
+        val today = LocalDate.of(2026, 10, 20)
+        val table = example(today)
+        val colours = tints(table.names)
+        assertEquals(8, colours.size)
+        assertTrue(colours.values.groupingBy { it }.eachCount().values.all { it <= 2 })
+        assertEquals(TINTS, colours.values.toSet().size)
+        // Neither a personal course nor its removal repaints the others.
+        val mine = tints(table.names, listOf("吉他", "健身"))
+        assertEquals(colours, mine - listOf("吉他", "健身"))
+        val style = Personal(styles = mapOf(table.courses.first().name to Style(color = 4)))
+        val day = table.term.date(1, table.courses.first().day)
+        assertEquals(4, table.lessons(day, style).first { it.course.name == table.courses.first().name }.color)
+        assertEquals(colours[table.courses.first().name], table.lessons(day).first { it.course.name == table.courses.first().name }.color)
+    }
 }

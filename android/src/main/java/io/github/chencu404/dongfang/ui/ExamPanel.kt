@@ -2,23 +2,29 @@ package io.github.chencu404.dongfang.ui
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.SecureFlagPolicy
 import io.github.chencu404.dongfang.model.*
 import java.time.LocalDateTime
 
-private data class Slot(val exam: Exam, val time: ExamSlot = exam.slot)
+private data class Slot(val exam: Exam, val time: ExamSlot = exam.slot) {
+    /** The school's own words are kept whenever they say more than a date with two times. */
+    val text get() = if (time.date != null && time.start != null && time.end != null)
+        "${dateText(time.date)} 周${weekdayNames[time.date.dayOfWeek.value - 1]}　${time.start} – ${time.end}"
+        else exam.rawTime.ifBlank { "时间待通知" }
+}
 
 @Composable
 internal fun ExamPanel(all: List<Exam>, now: LocalDateTime, stale: Boolean, table: Timetable? = null) {
@@ -26,11 +32,13 @@ internal fun ExamPanel(all: List<Exam>, now: LocalDateTime, stale: Boolean, tabl
     val weeks = remember(all, table) {
         if (table == null) emptyList() else all.sittings().map { table.term.week(it.date) }.distinct().sorted()
     }
-    if (table != null && weeks.size > 1) {
-        Choices(listOf<Int?>(null) + weeks, week, { if (it == null) "全部" else if (it in 1..table.weeks) "第 $it 周" else "第 $it 周（教学周外）" }) { week = it }
-    }
+    if (table != null && weeks.size > 1) ChoiceStrip(listOf<Int?>(null) + weeks, week, {
+        if (it == null) "全部" else if (it in 1..table.weeks) "第 $it 周" else "第 $it 周（教学周外）"
+    }) { week = it }
     // Exams without a date cannot belong to a week, so they stay visible under every filter.
-    val exams = remember(all, week) { if (week == null) all else all.filter { e -> e.slot.date.let { it == null || table!!.term.week(it) == week } } }
+    val exams = remember(all, week) {
+        if (week == null) all else all.filter { e -> e.slot.date.let { it == null || table!!.term.week(it) == week } }
+    }
     val sorted = remember(exams) {
         exams.map { Slot(it) }.sortedWith(compareBy({ it.time.date }, { it.time.start }, { it.exam.name }))
     }
@@ -40,114 +48,112 @@ internal fun ExamPanel(all: List<Exam>, now: LocalDateTime, stale: Boolean, tabl
     var selected by remember(exams) { mutableStateOf<Exam?>(null) }
     var showPast by remember(exams) { mutableStateOf(false) }
     var limit by remember(exams) { mutableIntStateOf(30) }
-    val upcoming = if (stale) null else future.firstOrNull()
+    val next = if (stale) null else future.firstOrNull()
+    val remaining = if (next == null) future else future.drop(1)
+    // With nothing else to show, the finished exams are the content and need no button.
+    val folded = past.isNotEmpty() && (future.isNotEmpty() || unknown.isNotEmpty())
 
-    if (upcoming != null) {
-        val exam = upcoming.exam
-        val date = checkNotNull(upcoming.time.date)
-        Surface(modifier = Modifier.fillMaxWidth().testTag("nextExam"), shape = CardShape, color = colors.primaryContainer,
-            onClick = { selected = exam }) {
-            Column(Modifier.padding(19.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.DateRange, null, tint = colors.primary, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("最近一场", Modifier.weight(1f), fontSize = 14.sp, color = colors.onPrimaryContainer,
-                        fontWeight = FontWeight.Medium)
-                    Text(upcoming.time.relative(now), Modifier.background(colors.primary, RoundedCornerShape(20.dp))
-                        .padding(11.dp, 5.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.onPrimary)
-                }
-                Text(exam.name, fontWeight = FontWeight.Bold, fontSize = 23.sp, lineHeight = 29.sp)
-                val time = upcoming.time
-                val pretty = if (time.start != null && time.end != null)
-                    "${dateText(date)} 周${weekdayNames[date.dayOfWeek.value - 1]}  ·  ${time.start} – ${time.end}"
-                    else exam.rawTime
-                Text(pretty, color = colors.onPrimaryContainer, fontWeight = FontWeight.Medium, fontSize = 15.sp)
-                HorizontalDivider(color = colors.onPrimaryContainer.copy(alpha = .14f))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Icon(Icons.Outlined.Place, null, Modifier.size(18.dp), tint = colors.primary)
-                    Text(exam.room.ifBlank { "考场待定" }, Modifier.weight(1f), fontSize = 15.sp)
-                    if (exam.seat.isNotBlank()) Text("座位 ${exam.seat}", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                }
+    @Composable
+    fun Rows(title: String, items: List<Slot>, tag: String) {
+        if (items.isNotEmpty()) Group(title) {
+            for ((i, item) in items.take(limit).withIndex()) {
+                if (i > 0) Line(76.dp)
+                ExamRow(item, now, "$tag$i") { selected = item.exam }
             }
         }
     }
-    val remaining = if (upcoming == null) future else future.drop(1)
-    if (remaining.isNotEmpty()) {
-        GroupLabel(if (stale) "上次记录" else "后续考试", remaining.size)
-        for ((i, row) in remaining.take(limit).withIndex()) ExamRow(row, now, "upcoming$i") { selected = row.exam }
-    }
-    if (unknown.isNotEmpty()) {
-        GroupLabel("时间待核对", unknown.size)
-        for ((i, row) in unknown.take(limit).withIndex()) ExamRow(row, now, "unknown$i") { selected = row.exam }
-    }
-    if (past.isNotEmpty()) {
-        val expandable = future.isNotEmpty() || unknown.isNotEmpty()
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween) {
-            GroupLabel("已结束", past.size)
-            if (expandable) TextButton({ showPast = !showPast }, Modifier.testTag("togglePast")) {
-                Text(if (showPast) "收起" else "展开")
-                Icon(if (showPast) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown, null)
-            }
-        }
-        if (showPast || !expandable) {
-            for ((i, row) in past.take(limit).withIndex()) ExamRow(row, now, "past$i") { selected = row.exam }
+    if (next != null) Ticket(next, now) { selected = next.exam }
+    Rows(if (stale) "上次记录的 ${remaining.size} 场" else if (next == null) "接下来的 ${remaining.size} 场" else "之后还有 ${remaining.size} 场", remaining, "upcoming")
+    Rows("时间待核对", unknown, "unknown")
+    if (folded) Surface(shape = CardShape, color = colors.surface) {
+        ListRow("已结束 ${past.size} 场", tag = "togglePast", onClick = { showPast = !showPast }) {
+            Icon(if (showPast) Glyphs.Up else Glyphs.Down, if (showPast) "收起" else "展开", Modifier.padding(end = 8.dp).size(18.dp), tint = colors.outline)
         }
     }
+    if (showPast || !folded) Rows(if (folded) "" else "已结束", past, "past")
     if (listOf(remaining.size, unknown.size, past.size).any { it > limit }) {
-        TextButton(onClick = { showPast = true; limit += 30 }) { Text("查看更多考试") }
+        TextButton({ showPast = true; limit += 30 }) { Text("查看更多考试") }
     }
-
-    selected?.let { exam -> ExamDialog(listOf(exam), secure = false) { selected = null } }
+    selected?.let { exam -> ExamSheet(listOf(exam), secure = false) { selected = null } }
 }
 
-/** [secure] blocks screenshots when the page behind the dialog is not already protected. */
+/** The next exam as an admission ticket: what and when above the perforation, where to sit below it. */
 @Composable
-internal fun ExamDialog(exams: List<Exam>, secure: Boolean, close: () -> Unit) {
-    val single = exams.singleOrNull()
-    AlertDialog(onDismissRequest = close,
-        properties = DialogProperties(securePolicy =
-            if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit),
-        title = { Text(single?.name ?: "当天考试 · ${exams.size} 场") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                exams.forEachIndexed { index, exam ->
-                    if (index != 0) HorizontalDivider(color = colors.outlineVariant)
-                    if (single == null) Text(exam.name, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    DetailLine("考试时间", exam.rawTime.ifBlank { "待教务通知" })
-                    DetailLine("校区", exam.campus)
-                    DetailLine("考场", exam.room.ifBlank { "待定" })
-                    DetailLine("座位号", exam.seat.ifBlank { "未公布" })
-                    DetailLine("考试方式", exam.mode)
-                    DetailLine("考试批次", exam.batch)
-                    DetailLine("课程号", exam.code)
-                    DetailLine("备注", exam.note)
+private fun Ticket(slot: Slot, now: LocalDateTime, open: () -> Unit) {
+    val exam = slot.exam
+    val ink = colors.onPrimary
+    val soft = ink.copy(alpha = .86f)
+    Surface(open, Modifier.fillMaxWidth().testTag("nextExam").graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
+        shape = CardShape, color = colors.primary, contentColor = ink) {
+        Column {
+            Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 17.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("最近一场", Modifier.weight(1f), style = type.labelLarge, color = soft)
+                    Text(slot.time.relative(now), style = type.titleMedium)
+                }
+                Text(exam.name, style = type.headlineMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(slot.text, style = type.bodyLarge)
+            }
+            Box(Modifier.fillMaxWidth().height(20.dp).drawBehind {
+                val r = 9.dp.toPx()
+                val y = size.height / 2
+                for (x in listOf(0f, size.width)) drawCircle(Color.Black, r, Offset(x, y), blendMode = BlendMode.Clear)
+                drawLine(soft.copy(alpha = .5f), Offset(r + 9.dp.toPx(), y), Offset(size.width - r - 9.dp.toPx(), y), 1.3.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 5.dp.toPx())))
+            })
+            Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                for ((name, value, part) in listOf(Triple("考场", exam.room.ifBlank { "待定" }, 2f), Triple("座位", exam.seat.ifBlank { "未公布" }, 1f),
+                    Triple("方式", exam.mode, 1f))) if (value.isNotBlank()) Column(Modifier.weight(part)) {
+                    Text(name, style = type.labelMedium, color = soft)
+                    Text(value, Modifier.padding(top = 2.dp), style = type.titleMedium)
                 }
             }
-        }, confirmButton = { TextButton(onClick = close) { Text("关闭") } })
+        }
+    }
 }
 
+/** [secure] blocks screenshots when the page behind the sheet is not already protected. */
 @Composable
-private fun GroupLabel(title: String, count: Int) {
-    Text("$title  ·  $count 场", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+internal fun ExamSheet(exams: List<Exam>, secure: Boolean, close: () -> Unit) {
+    val single = exams.singleOrNull()
+    Sheet(single?.name ?: "当天有 ${exams.size} 场考试", close, secure, "examDetails") {
+        exams.forEachIndexed { index, exam ->
+            if (index != 0) Line(0.dp)
+            if (single == null) Heading(exam.name)
+            DetailLine("考试时间", exam.rawTime.ifBlank { "待教务通知" })
+            DetailLine("校区", exam.campus)
+            DetailLine("考场", exam.room.ifBlank { "待定" })
+            DetailLine("座位号", exam.seat.ifBlank { "未公布" })
+            DetailLine("考试方式", exam.mode)
+            DetailLine("考试批次", exam.batch)
+            DetailLine("课程号", exam.code)
+            DetailLine("备注", exam.note)
+        }
+    }
 }
 
 @Composable
 private fun ExamRow(slot: Slot, now: LocalDateTime, tag: String, open: () -> Unit) {
-    val item = slot.exam
-    val time = slot.time
-    Surface(modifier = Modifier.fillMaxWidth().testTag(tag), onClick = open, shape = CardShape, color = colors.surface) {
-        Column(Modifier.padding(horizontal = 18.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text(item.name, Modifier.weight(1f), fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold)
-                if (time.phase(now) == ExamPhase.UPCOMING) Text(time.relative(now), color = colors.primary,
-                    fontSize = 13.sp, fontWeight = FontWeight.Medium)
+    val exam = slot.exam
+    val date = slot.time.date
+    val phase = slot.time.phase(now)
+    val over = phase == ExamPhase.PAST
+    Row(Modifier.fillMaxWidth().clickable(onClick = open).testTag(tag).padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Column(Modifier.width(50.dp).background(if (over || date == null) colors.surfaceVariant else colors.primaryContainer, ButtonShape)
+            .padding(vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            val ink = if (over || date == null) colors.onSurfaceVariant else colors.onPrimaryContainer
+            Text(if (date == null) "日期" else "${date.monthValue}月", style = type.labelSmall, color = ink)
+            Text(if (date == null) "待定" else "${date.dayOfMonth}", style = if (date == null) type.labelLarge else type.titleLarge, color = ink)
+        }
+        Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(exam.name, Modifier.weight(1f), style = type.titleMedium, color = if (over) colors.onSurfaceVariant else colors.onSurface)
+                if (!over && date != null) Text(slot.time.relative(now), Modifier.padding(start = 8.dp), style = type.labelLarge, color = colors.primary)
             }
-            Text(item.rawTime.ifBlank { "时间待通知" }, fontSize = 14.sp, lineHeight = 20.sp)
-            val info = listOfNotNull(item.room.ifBlank { "考场待定" },
-                item.seat.takeIf(String::isNotEmpty)?.let { "座位 $it" }, item.mode.takeIf(String::isNotEmpty))
-            Text(info.joinToString("  ·  "), color = colors.onSurfaceVariant, fontSize = 13.sp, lineHeight = 19.sp)
+            Text(if (date != null && slot.time.start != null && slot.time.end != null)
+                "周${weekdayNames[date.dayOfWeek.value - 1]}　${slot.time.start} – ${slot.time.end}" else slot.text, style = type.bodyMedium)
+            Facts(listOfNotNull(Glyphs.Place to exam.room.ifBlank { "考场待定" }, exam.seatText.ifEmpty { null }?.let { Glyphs.Exams to it },
+                exam.mode.ifBlank { null }?.let { Glyphs.Edit to it }), colors.onSurfaceVariant)
         }
     }
 }

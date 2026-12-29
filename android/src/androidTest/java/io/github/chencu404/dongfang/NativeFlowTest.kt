@@ -3,8 +3,10 @@ package io.github.chencu404.dongfang
 import android.app.Application
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -13,6 +15,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.chencu404.dongfang.data.*
 import io.github.chencu404.dongfang.model.*
 import io.github.chencu404.dongfang.portal.*
+import io.github.chencu404.dongfang.tools.Backup
 import io.github.chencu404.dongfang.tools.WeatherSource
 import io.github.chencu404.dongfang.ui.DongfangTheme
 import java.time.LocalDate
@@ -105,7 +108,31 @@ class NativeFlowTest {
         }
         ui.waitForIdle()
     }
-    private fun click(tag: String) = ui.onNodeWithTag(tag).performScrollTo().performClick()
+    /** Scrolls first when the node is part of something that scrolls. Bars and titles are not. */
+    private fun click(tag: String) {
+        clearMessage()
+        val moving = hasTestTag(tag) and hasAnyAncestor(hasScrollAction())
+        if (ui.onAllNodes(moving).fetchSemanticsNodes().isNotEmpty()) ui.onNodeWithTag(tag).performScrollTo()
+        ui.onNodeWithTag(tag).performClick()
+    }
+    /** Leaves any page above the tabs and opens a tab at its beginning. */
+    private fun tab(index: Int) {
+        while (ui.onAllNodesWithTag("back").fetchSemanticsNodes().isNotEmpty()) ui.onNodeWithTag("back").performClick()
+        repeat(2) { ui.onNodeWithTag("tab$index").performClick() }
+        ui.waitForIdle()
+    }
+    private fun close() = ui.onNodeWithContentDescription("关闭").performClick()
+    private fun press(text: String) {
+        clearMessage()
+        ui.onNodeWithText(text).performScrollTo().performClick()
+    }
+    /** A message covers the lowest rows for a few seconds, so it is closed before anything there is tapped. */
+    private fun clearMessage() {
+        ui.waitForIdle()
+        val shown = ui.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss) and hasAnyAncestor(hasTestTag("messages")))
+        repeat(shown.fetchSemanticsNodes().size) { shown[it].performSemanticsAction(SemanticsActions.Dismiss) }
+        ui.waitForIdle()
+    }
     private fun signIn() {
         ui.onNodeWithTag("student").performTextInput("fixture1234")
         ui.onNodeWithTag("password").performTextInput("mock-only")
@@ -120,11 +147,16 @@ class NativeFlowTest {
 
     @Test fun previewIsOfflineAndOpensWeeklySchedule() {
         click("preview")
-        ui.onNodeWithText("示例课表 · 仅供体验").assertIsDisplayed()
+        ui.onNodeWithText("示例课表，仅供体验").assertIsDisplayed()
         ui.onNodeWithTag("tab1").performClick()
         ui.onNodeWithText("第 6 周").assertIsDisplayed()
-        ui.onNodeWithContentDescription("下一周").performClick()
+        ui.onNodeWithTag("weekPager").performTouchInput { swipeLeft() }
         ui.onNodeWithText("第 7 周").assertIsDisplayed()
+        click("thisWeek")
+        ui.onNodeWithText("第 6 周").assertIsDisplayed()
+        click("weekTitle")
+        click("pick12")
+        ui.onNodeWithText("第 12 周").assertIsDisplayed()
         ui.onNodeWithText("去登录").performClick()
         ui.onNodeWithTag("submit").assertExists()
         assertEquals(0, source.reads)
@@ -154,11 +186,13 @@ class NativeFlowTest {
         assertTrue(repo.state.value.periodic)
         ui.onNodeWithTag("tab4").performClick()
         ui.onNodeWithText("学号 •••• 1234").assertExists()
+        clearMessage()
         ui.onNode(isToggleable()).performScrollTo().performClick()
         until { !repo.state.value.periodic }
-        ui.onNodeWithText("立即同步").performScrollTo().performClick()
+        press("立即同步")
         until { source.reads == 2 && !repo.state.value.busy }
-        ui.onNodeWithText("退出并清除本机数据").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+        ui.onNodeWithText("退出并清除本机数据").performScrollTo().assertIsDisplayed().assertIsEnabled()
+        press("退出并清除本机数据")
         ui.onNodeWithText("确认清除").performClick()
         until { repo.state.value.masked == null }
         ui.onNodeWithTag("student").assertExists()
@@ -169,13 +203,14 @@ class NativeFlowTest {
     @Test fun sessionExpiryKeepsScheduleAndDoesNotReplayLogin() {
         signIn()
         source.expired = true
-        ui.onNodeWithTag("refresh").performClick()
+        click("refresh")
         until { !repo.state.value.connected && !repo.state.value.busy }
+        tab(0)
         ui.onNodeWithText(Problem.EXPIRED.message).assertExists()
         ui.onNodeWithText("今日安排").assertExists()
         ui.onNodeWithText("重新登录").performClick()
         ui.onNodeWithTag("student").assertExists()
-        ui.onNodeWithText(" 返回课表").performClick()
+        ui.onNodeWithContentDescription("返回课表").performClick()
         ui.onNodeWithTag("tab1").performClick()
         ui.onNodeWithText("第 6 周").assertExists()
         assertNull(source.stored?.session)
@@ -206,7 +241,7 @@ class NativeFlowTest {
         ui.onNodeWithText("计算机导论").assertDoesNotExist()
         click("grade0")
         ui.onNodeWithText("课程号").assertExists()
-        ui.onNodeWithText("关闭").performClick()
+        close()
         click("termPicker")
         ui.onNodeWithTag("term0").performClick()
         ui.onNodeWithText("92").assertExists()
@@ -220,8 +255,8 @@ class NativeFlowTest {
         ui.onNodeWithText("明天").assertExists()
         click("nextExam")
         ui.onNodeWithText("座位号").assertExists()
-        ui.onNodeWithText("18").assertExists()
-        ui.onNodeWithText("关闭").performClick()
+        ui.onNode(hasText("18") and hasAnyAncestor(hasTestTag("examDetails"))).assertExists()
+        close()
         ui.onNodeWithText("待教务处通知").assertExists()
         ui.onNodeWithTag("past0").assertDoesNotExist()
         click("togglePast")
@@ -241,26 +276,26 @@ class NativeFlowTest {
             Exam("测试考试丁", "$late 09:00-11:00", "主楼 A103", "33")
         )
         signIn()
-        ui.onNode(hasText("主楼 A101 · 座位 31") and hasAnyAncestor(hasTestTag("plan1")), useUnmergedTree = true)
+        ui.onNode(hasText("座位 31") and hasAnyAncestor(hasTestTag("plan1")), useUnmergedTree = true)
             .assertExists()
         ui.onAllNodesWithText("测试考试丙").assertCountEquals(0)
         click("plan1")
         ui.onNodeWithText("座位号").assertExists()
-        ui.onNodeWithText("关闭").performClick()
+        close()
 
         ui.onNodeWithTag("tab1").performClick()
         val cell = "weekExam${today.dayOfWeek.value}"
         ui.onNode(hasTestTag(cell) and hasText("2 场")).assertExists()
         click(cell)
-        ui.onNodeWithText("当天考试 · 2 场").assertExists()
+        ui.onNodeWithText("当天有 2 场考试").assertExists()
         ui.onNodeWithText("测试考试乙").assertExists()
-        ui.onNodeWithText("关闭").performClick()
+        close()
 
-        repeat(table.weeks + 2 - table.term.week(today)) {
-            ui.onNodeWithContentDescription("下一周").performClick()
-        }
+        click("weekTitle")
+        click("pick${table.weeks + 2}")
         ui.onNodeWithText("教学周已结束").assertExists()
-        ui.onNodeWithContentDescription("下一周").assertIsNotEnabled()
+        ui.onNodeWithTag("weekPager").performTouchInput { swipeLeft() }
+        ui.onNodeWithText("教学周已结束").assertExists()
         ui.onNode(hasTestTag("weekExam3") and hasText("测试考试丁")).assertExists()
         ui.onNodeWithTag("tab3").performClick()
         ui.onNodeWithText("测试考试丙").assertExists()
@@ -270,8 +305,9 @@ class NativeFlowTest {
         signIn()
         val full = checkNotNull(repo.state.value.table)
         source.edit = { it.take(2) }
-        ui.onNodeWithTag("refresh").performClick()
+        click("refresh")
         until { repo.state.value.pending != null && !repo.state.value.busy }
+        tab(0)
         assertEquals(full, repo.state.value.table)
         ui.onNodeWithText("核对").performClick()
         ui.onNodeWithText("核对课表变动").assertExists()
@@ -282,20 +318,21 @@ class NativeFlowTest {
         assertEquals(full, source.stored?.table)
 
         ui.onNodeWithTag("tab4").performClick()
-        ui.onNodeWithText(" 核对未采用的新课表").performScrollTo().performClick()
+        press("核对未采用的新课表")
         ui.onNodeWithText("使用新课表").performClick()
         until { repo.state.value.pending == null }
         assertEquals(2, source.stored?.table?.courses?.size)
-        ui.onNodeWithText(" 核对未采用的新课表").assertDoesNotExist()
-        ui.onNodeWithText(" 查看课表变动记录").performScrollTo().assertExists()
+        ui.onNodeWithText("核对未采用的新课表").assertDoesNotExist()
+        ui.onNodeWithText("查看课表变动记录").performScrollTo().assertExists()
     }
 
     @Test fun roomChangeIsAppliedAndAnnouncedOnce() {
         signIn()
         val first = checkNotNull(repo.state.value.table).courses.first()
         source.edit = { it.map { c -> if (c == first) c.copy(room = "主楼 B999") else c } }
-        ui.onNodeWithTag("refresh").performClick()
+        click("refresh")
         until { source.reads == 2 && !repo.state.value.busy }
+        tab(0)
         assertNull(repo.state.value.pending)
         ui.onNodeWithText("课表有 1 处变动，已更新。").assertExists()
         ui.onNodeWithText("查看").performClick()
@@ -314,38 +351,82 @@ class NativeFlowTest {
         ui.onNodeWithTag("entryName").performTextInput("测试选修")
         ui.onNodeWithTag("save").performClick()
         until { stores.saved.isNotEmpty() && mine.entries.size == 1 }
-        click("refresh") // The header scrolls with the page.
+        click("refresh")
         until { source.reads == 2 && !repo.state.value.busy }
         assertEquals("测试选修", mine.entries.single().name)
 
         // Move one session of the first class today by a long press in the week view.
         val today = LocalDate.now(beijing)
         ui.onNodeWithTag("tab1").performClick()
+        clearMessage()
         ui.onNodeWithTag("cell${today.dayOfWeek.value}-5").performScrollTo().performTouchInput { longClick() }
         ui.onNodeWithText("调整本次上课").assertExists()
-        repeat(4) { ui.onNodeWithContentDescription("开始节次 增加").performScrollTo().performClick() }
+        click("period9")
         ui.onNodeWithTag("save").performClick()
         until { mine.moves.size == 1 }
-        // performScrollTo only moves the nearest scroller, which is the horizontal one here.
-        ui.onRoot().performTouchInput { swipe(center, topCenter) }
-        ui.onNodeWithTag("cell${today.dayOfWeek.value}-9").assertIsDisplayed().performClick()
-        ui.onNodeWithText("撤销调课").performScrollTo().performClick()
+        click("cell${today.dayOfWeek.value}-9")
+        press("撤销调课")
         until { mine.moves.isEmpty() }
-        ui.onRoot().performTouchInput { swipe(center, bottomCenter) }
-        ui.onNodeWithTag("cell${today.dayOfWeek.value}-5").assertExists()
 
-        ui.onNodeWithTag("cell${today.dayOfWeek.value}-5").performScrollTo().performClick()
-        ui.onNodeWithTag("editCourse0").performScrollTo().performClick()
+        click("cell${today.dayOfWeek.value}-5")
+        click("editCourse0")
         ui.onNodeWithTag("note").performScrollTo().performTextInput("带电脑")
-        ui.onNodeWithTag("hide").performScrollTo().performClick()
+        click("hide")
         ui.onNodeWithTag("save").performClick()
         until { mine.styles.size == 1 }
         ui.onNodeWithTag("cell${today.dayOfWeek.value}-5").assertDoesNotExist()
-        ui.onNodeWithTag("tab4").performClick()
+        tab(4)
         click("pageADJUST")
-        ui.onNodeWithText("恢复显示").performScrollTo().performClick()
+        press("恢复显示")
         until { mine.styles.values.single().let { !it.hidden && it.note == "带电脑" } }
         assertEquals(source.stored?.table, repo.state.value.table)
+    }
+
+    @Test fun freeCellBecomesACourseAndEveryRemovalCanBeUndone() {
+        signIn()
+        val day = LocalDate.now(beijing).dayOfWeek.value
+        tab(1)
+        // Every day of the example ends with the sixth period, so the cell below it is free.
+        clearMessage()
+        ui.onNodeWithTag("cell$day-5").performScrollTo().performTouchInput { click(bottomCenter + Offset(0f, height * .2f)) }
+        click("ghost")
+        ui.onNodeWithTag("entryName").performTextInput("晚自习")
+        ui.onNodeWithTag("save").performClick()
+        until { stores.saved.isNotEmpty() && mine.entries.size == 1 }
+        val course = checkNotNull(mine.entries.single().course)
+        assertEquals(listOf(day, 7, 8), listOf(course.day, course.first, course.last))
+        click("cell$day-7")
+        click("editCourse0")
+        click("delete")
+        until { mine.entries.isEmpty() }
+        ui.onNodeWithTag("cell$day-7").assertDoesNotExist()
+        ui.onNodeWithText("撤销").performClick()
+        until { mine.entries.size == 1 }
+        ui.onNodeWithTag("cell$day-7").assertExists()
+
+        vm.edit { it.with(Task("t", "交实验报告")) }
+        tab(4)
+        click("pageTASKS")
+        ui.onNodeWithText("交实验报告").performTouchInput { swipeLeft() }
+        until { mine.tasks.isEmpty() }
+        ui.onNodeWithText("撤销").performClick()
+        until { mine.tasks.size == 1 }
+        ui.onNodeWithText("交实验报告").assertExists()
+    }
+
+    @Test fun unsavedFormAsksBeforeClosing() {
+        signIn()
+        tab(0)
+        click("add")
+        click("newTask")
+        ui.onNodeWithTag("taskTitle").performTextInput("写到一半")
+        ui.onNodeWithText("取消").performClick()
+        ui.onNodeWithText("继续编辑").performClick()
+        ui.onNodeWithTag("taskTitle").assertExists()
+        ui.onNodeWithText("取消").performClick()
+        ui.onNodeWithText("放弃").performClick()
+        ui.onNodeWithTag("taskTitle").assertDoesNotExist()
+        assertTrue(stores.saved.values.all { it.tasks.isEmpty() })
     }
 
     @Test fun taskFlowSearchAndToolPages() {
@@ -359,7 +440,7 @@ class NativeFlowTest {
         ui.onNodeWithContentDescription("完成 实验报告").performScrollTo().performClick()
         until { mine.tasks.single().done }
 
-        ui.onNodeWithTag("tab0").performClick()
+        tab(0)
         click("search")
         ui.onNodeWithTag("searchField").performTextInput("数据结构")
         ui.onNodeWithTag("hitCOURSE0").assertExists()
@@ -371,14 +452,14 @@ class NativeFlowTest {
         ui.onNodeWithTag("addTask").assertExists()
 
         for (page in io.github.chencu404.dongfang.ui.Page.entries) {
-            ui.onNodeWithTag("tab4").performClick()
+            tab(4)
             click("page${page.name}")
             ui.onNodeWithTag("back").assertExists()
             ui.waitForIdle()
         }
         assertFalse(ui.onNodeWithTag("report").fetchSemanticsNode().config
             .getOrNull(SemanticsProperties.Text).toString().contains("1234"))
-        ui.onNodeWithTag("tab4").performClick()
+        tab(4)
         click("pageEXPORT")
         until { ui.onAllNodes(hasContentDescription("课表 预览")).fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithTag("shareIcs").performScrollTo().assertIsEnabled()
@@ -388,20 +469,66 @@ class NativeFlowTest {
         signIn()
         ui.onNodeWithTag("tab4").performClick()
         click("pagePERIODS")
-        ui.onNodeWithText("冬季").performScrollTo().performClick()
-        ui.onNodeWithText("推迟 10 分").performScrollTo().performClick()
+        press("冬季")
+        press("推迟 10 分")
         until { vm.settings.value.winter.first().begin == "08:10" }
-        ui.onNodeWithTag("showWeekend").performScrollTo().performClick()
-        ui.onNodeWithTag("tab1").performClick()
+        click("showWeekend")
+        tab(1)
         ui.onNodeWithText("08:10").assertExists()
         ui.onNodeWithText("周六").assertDoesNotExist()
-        ui.onNodeWithTag("tab4").performClick()
+        tab(4)
         click("pageSTYLE")
         click("moduleTOMORROW")
-        ui.onNodeWithTag("tab0").performClick()
+        tab(0)
         ui.onNodeWithTag("tomorrow").assertDoesNotExist()
         assertTrue(preferences!!.contains("TOMORROW"))
         assertFalse(preferences!!.contains("1234"))
+    }
+
+    @Test fun everyDragMovesAHomeModuleWithTheFinger() {
+        click("preview")
+        tab(4)
+        click("pageSTYLE")
+        ui.onNodeWithTag("moduleTASKS").performScrollTo()
+        fun top(name: String) = ui.onNodeWithTag("module$name").fetchSemanticsNode().boundsInRoot.top
+        val first = top("CALENDAR")
+        val row = top("BRIEF") - first
+        for ((turn, passed) in listOf("BRIEF", "AGENDA").withIndex()) {
+            val handle = ui.onNodeWithTag("dragCALENDAR")
+            handle.performTouchInput {
+                down(center)
+                repeat(8) { moveBy(Offset(0f, (row + viewConfiguration.touchSlop) / 8)) }
+            }
+            // The other row makes room while the finger is still down, not only once it is lifted.
+            assertEquals(first + turn * row, top(passed), 1f)
+            handle.performTouchInput { up() }
+            ui.waitForIdle()
+        }
+        assertEquals(listOf(Module.HERO, Module.BRIEF, Module.AGENDA, Module.CALENDAR), vm.settings.value.order.take(4))
+    }
+
+    @Test fun filterOfAVanishedCourseDoesNotHideOtherTasks() {
+        signIn()
+        vm.edit { it.with(Task("a", "交习题册", course = "高等数学")).with(Task("b", "还图书馆的书")) }
+        tab(4)
+        click("pageTASKS")
+        ui.onNode(hasText("高等数学") and isSelectable()).performClick()
+        ui.onNodeWithText("还图书馆的书").assertDoesNotExist()
+        ui.onNodeWithText("交习题册").performTouchInput { swipeLeft() }
+        until { mine.tasks.size == 1 }
+        ui.onNodeWithText("还图书馆的书").assertExists()
+    }
+
+    @Test fun undoneRestoreTakesBackSettingsAndContent() {
+        signIn()
+        tab(4)
+        val before = vm.settings.value
+        vm.restore(Backup(settings = before.copy(accent = Accent.PINE), personal = Personal(tasks = listOf(Task("t", "备份里的待办")))))
+        until { stores.saved.isNotEmpty() && mine.tasks.size == 1 }
+        assertEquals(Accent.PINE, vm.settings.value.accent)
+        ui.onNodeWithText("撤销").performClick()
+        until { mine.tasks.isEmpty() }
+        assertEquals(before, vm.settings.value)
     }
 
     @Test fun switchingAccountsHidesEditsButKeepsThemForTheirOwner() {
@@ -409,7 +536,7 @@ class NativeFlowTest {
         vm.edit { it.copy(countdowns = listOf(Countdown("c", "我的倒计时", "2099-01-01"))) }
         until { stores.saved.isNotEmpty() }
         ui.onNodeWithTag("tab4").performClick()
-        ui.onNodeWithText("更换教务账号").performScrollTo().performClick()
+        press("更换教务账号")
         ui.onNodeWithText("退出并更换").performClick()
         until { repo.state.value.masked == null }
         assertNull(source.stored)
@@ -425,7 +552,7 @@ class NativeFlowTest {
         ui.onNodeWithTag("student").performTextInput("fixture1234")
         ui.onNodeWithTag("password").performTextInput("mock-only")
         ui.onNodeWithTag("submit").performScrollTo().assertIsEnabled()
-            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            .performSemanticsAction(SemanticsActions.OnClick)
         until { repo.state.value.table != null && !vm.sending }
         assertEquals(1, source.signIns)
         assertEquals(2, source.reportReads)
