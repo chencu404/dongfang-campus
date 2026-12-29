@@ -21,7 +21,16 @@ import java.time.LocalDateTime
 private data class Slot(val exam: Exam, val time: ExamSlot = exam.slot)
 
 @Composable
-internal fun ExamPanel(exams: List<Exam>, now: LocalDateTime, stale: Boolean) {
+internal fun ExamPanel(all: List<Exam>, now: LocalDateTime, stale: Boolean, table: Timetable? = null) {
+    var week by remember(all, table) { mutableStateOf<Int?>(null) }
+    val weeks = remember(all, table) {
+        if (table == null) emptyList() else all.sittings().map { table.term.week(it.date) }.distinct().sorted()
+    }
+    if (table != null && weeks.size > 1) {
+        Choices(listOf<Int?>(null) + weeks, week, { if (it == null) "全部" else if (it in 1..table.weeks) "第 $it 周" else "第 $it 周（教学周外）" }) { week = it }
+    }
+    // Exams without a date cannot belong to a week, so they stay visible under every filter.
+    val exams = remember(all, week) { if (week == null) all else all.filter { e -> e.slot.date.let { it == null || table!!.term.week(it) == week } } }
     val sorted = remember(exams) {
         exams.map { Slot(it) }.sortedWith(compareBy({ it.time.date }, { it.time.start }, { it.exam.name }))
     }
@@ -29,7 +38,7 @@ internal fun ExamPanel(exams: List<Exam>, now: LocalDateTime, stale: Boolean) {
     val unknown = sorted.filter { it.time.phase(now) == ExamPhase.UNDATED }
     val past = sorted.filter { it.time.phase(now) == ExamPhase.PAST }.reversed()
     var selected by remember(exams) { mutableStateOf<Exam?>(null) }
-    var all by remember(exams) { mutableStateOf(false) }
+    var showPast by remember(exams) { mutableStateOf(false) }
     var limit by remember(exams) { mutableIntStateOf(30) }
     val upcoming = if (stale) null else future.firstOrNull()
 
@@ -76,17 +85,17 @@ internal fun ExamPanel(exams: List<Exam>, now: LocalDateTime, stale: Boolean) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
             GroupLabel("已结束", past.size)
-            if (expandable) TextButton({ all = !all }, Modifier.testTag("togglePast")) {
-                Text(if (all) "收起" else "展开")
-                Icon(if (all) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown, null)
+            if (expandable) TextButton({ showPast = !showPast }, Modifier.testTag("togglePast")) {
+                Text(if (showPast) "收起" else "展开")
+                Icon(if (showPast) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown, null)
             }
         }
-        if (all || !expandable) {
+        if (showPast || !expandable) {
             for ((i, row) in past.take(limit).withIndex()) ExamRow(row, now, "past$i") { selected = row.exam }
         }
     }
     if (listOf(remaining.size, unknown.size, past.size).any { it > limit }) {
-        TextButton(onClick = { all = true; limit += 30 }) { Text("查看更多考试") }
+        TextButton(onClick = { showPast = true; limit += 30 }) { Text("查看更多考试") }
     }
 
     selected?.let { exam -> ExamDialog(listOf(exam), secure = false) { selected = null } }

@@ -21,10 +21,16 @@ internal sealed interface Plan {
     }
 }
 
-internal data class Lesson(val course: Course) : Plan {
-    override val title get() = course.name
+/** A class session. [entry] is set for personal courses, [move] for a session shown at its new time. */
+internal data class Lesson(
+    val course: Course, val style: Style? = null, val entry: Entry? = null, val move: Move? = null
+) : Plan {
+    override val title get() = style?.alias?.ifBlank { null } ?: course.name
     override val begin: LocalTime get() = course.begin
     override val end: LocalTime get() = course.end
+    val note get() = (style?.note ?: entry?.note).orEmpty()
+    val color get() = style?.color ?: entry?.color
+    override fun toString() = "Lesson(<redacted>)"
 }
 
 internal data class Sitting(
@@ -34,16 +40,77 @@ internal data class Sitting(
     override fun toString() = "Sitting(<redacted>)"
 }
 
+/** A personal item on one date. */
+internal data class Event(val entry: Entry) : Plan {
+    override val title get() = entry.name
+    override val begin: LocalTime get() = LocalTime.parse(entry.begin)
+    override val end: LocalTime get() = LocalTime.parse(entry.end)
+    override fun toString() = "Event(<redacted>)"
+}
+
 /** Exams without one definite date stay on the exam page and never reach the timetable. */
 internal fun List<Exam>.sittings(): List<Sitting> = mapNotNull { exam ->
     val slot = exam.slot
     slot.date?.let { Sitting(exam, it, slot.start, slot.end) }
 }
 
+/** Sessions before single moves. A day rule affects courses, but not personal study or activities. */
+private fun Timetable.scheduled(date: LocalDate, personal: Personal, useRules: Boolean = true): List<Lesson> {
+    val rule = if (useRules) personal.rules.firstOrNull { it.date == date.toString() } else null
+    val source = if (rule == null) date else rule.source?.let(LocalDate::parse)
+    val school = source?.let(::on).orEmpty().map { Lesson(it, personal.styles[it.name]) }
+        .filter { it.style?.hidden != true }
+    val mine = personal.entries.filter { entry ->
+        val day = if (entry.kind == EntryKind.COURSE) source else date
+        val course = entry.course
+        course != null && day != null && entry.term == term.studyTerm &&
+            course.day == day.dayOfWeek.value && term.week(day) in course.weeks
+    }.map { Lesson(it.course!!, entry = it) }
+    return school + mine
+}
+
+internal fun Timetable.lessons(date: LocalDate, personal: Personal = Personal()): List<Lesson> {
+    val day = date.toString()
+    val staying = scheduled(date, personal).filter { lesson ->
+        personal.moves.none { it.from == day && it.matches(lesson) }
+    }
+    val arriving = personal.moves.filter { it.to == day }.mapNotNull { move ->
+        val from = LocalDate.parse(move.from)
+        // A holiday added after the move must not make the moved session disappear.
+        val origin = scheduled(from, personal).firstOrNull(move::matches)
+            ?: scheduled(from, personal, useRules = false).firstOrNull(move::matches)
+        origin?.copy(move = move, course = origin.course.copy(day = date.dayOfWeek.value, first = move.toFirst,
+            last = move.toLast, room = move.room ?: origin.course.room))
+    }
+    return (staying + arriving).sortedWith(compareBy({ it.begin }, { it.end }, { it.title }))
+}
+
 /** Entries with an unknown time come first, so they are not mistaken for the end of the day. */
-internal fun Timetable.agenda(date: LocalDate, exams: List<Sitting>): List<Plan> =
-    (exams.filter { it.date == date } + on(date).map(::Lesson))
-        .sortedWith(compareBy({ it.begin }, { it.end }, { it.title }))
+internal fun Timetable.agenda(
+    date: LocalDate, exams: List<Sitting>, personal: Personal = Personal()
+): List<Plan> = (exams.filter { it.date == date } + lessons(date, personal) +
+    personal.entries.filter { it.date == date.toString() }.map(::Event))
+    .sortedWith(compareBy({ it.begin }, { it.end }, { it.title }))
+
+internal data class Clash(val date: LocalDate, val plan: Plan)
+
+/** What a new or edited entry would overlap with, before it is saved. */
+internal fun Timetable.clashesWith(entry: Entry, exams: List<Sitting>, personal: Personal): List<Clash> {
+    val others = personal.copy(entries = personal.entries.filterNot { it.id == entry.id })
+    val only = Personal(entries = listOf(entry), rules = personal.rules)
+    val days = entry.course?.let { c -> c.weeks.map { term.date(it, c.day) } } ?: listOf(LocalDate.parse(entry.date))
+    return days.flatMap { day ->
+        val mine = agenda(day, emptyList(), only).filter { it is Event || it is Lesson && it.entry != null }
+        agenda(day, exams, others).filter { other -> mine.any { it.clashes(other) } }.map { Clash(day, it) }
+    }
+}
+
+internal fun Timetable.clashesWith(move: Move, exams: List<Sitting>, personal: Personal): List<Clash> {
+    val day = LocalDate.parse(move.to)
+    val plans = agenda(day, exams, personal.with(move))
+    val mine = plans.firstOrNull { it is Lesson && it.move?.id == move.id } ?: return emptyList()
+    return plans.filter { it.clashes(mine) }.map { Clash(day, it) }
+}
 
 internal data class Highlight(val plan: Plan, val active: Boolean, val minutes: Long?)
 

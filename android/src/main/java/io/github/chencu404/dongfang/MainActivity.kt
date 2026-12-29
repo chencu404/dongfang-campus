@@ -1,19 +1,35 @@
 package io.github.chencu404.dongfang
 
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import io.github.chencu404.dongfang.model.Task
+import io.github.chencu404.dongfang.model.newId
+import io.github.chencu404.dongfang.tools.Files
 import io.github.chencu404.dongfang.ui.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import io.github.chencu404.dongfang.data.syncHealth
 import java.io.FileDescriptor
 import java.io.PrintWriter
@@ -23,8 +39,36 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { DongfangTheme { CampusRoot(model) } }
+        setContent {
+            val settings by model.settings.collectAsStateWithLifecycle()
+            DongfangTheme(settings) { CampusRoot(model) }
+        }
+        // After a rotation the same intent is delivered again, but it was already handled.
+        if (savedInstanceState == null) receive(intent)
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        receive(intent)
+    }
+
+    /** Shared text or one file becomes a draft. Nothing is saved until the user confirms it. */
+    private fun receive(intent: Intent) {
+        if (intent.action != Intent.ACTION_SEND) return
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty().trim()
+        val uri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+            // Never read a private file of this app on behalf of another one.
+            ?.takeIf { it.scheme == "content" && it.authority?.startsWith(packageName) != true }
+        if (text.isEmpty() && uri == null) return
+        lifecycleScope.launch {
+            val file = uri?.let { withContext(Dispatchers.IO) { Files.attach(applicationContext, it) } }
+            if (text.isEmpty() && file == null) return@launch model.notify("无法读取分享的文件")
+            val title = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()?.ifEmpty { null }
+                ?: text.lineSequence().firstOrNull()?.ifBlank { null } ?: file!!.name
+            model.draft = Task(newId(), title.take(200), note = text.take(4000), files = listOfNotNull(file))
+        }
+    }
+
     // Only a privileged platform diagnostic call with this explicit argument can request the
     // preview's status. No query, identifier, value, count, timestamp or server text is exposed.
     override fun dump(prefix: String, fd: FileDescriptor?, writer: PrintWriter, args: Array<out String>?) {
@@ -51,8 +95,10 @@ internal fun CampusRoot(vm: CampusViewModel) {
     }
     val inDashboard = account.loaded && !account.locked &&
         (vm.sample || !vm.loggingIn && account.masked != null)
+    val settings by vm.settings.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize()) {
-        Surface(Modifier.fillMaxSize(), color = colors.background) {
+        if (settings.background && inDashboard) Background()
+        Surface(Modifier.fillMaxSize(), color = if (settings.background && inDashboard) colors.background.copy(alpha = .72f) else colors.background) {
             when {
                 !account.loaded -> Box(contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 account.locked -> StorageError(vm)
@@ -64,6 +110,15 @@ internal fun CampusRoot(vm: CampusViewModel) {
         if (!inDashboard) SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
             .padding(bottom = 84.dp).imePadding())
     }
+}
+
+@Composable
+private fun Background() {
+    val context = LocalContext.current
+    val image by produceState<ImageBitmap?>(null) {
+        value = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(Files.background(context).path)?.asImageBitmap() }
+    }
+    image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
 }
 
 @Composable

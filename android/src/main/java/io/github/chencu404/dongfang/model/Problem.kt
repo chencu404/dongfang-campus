@@ -24,6 +24,8 @@ enum class Problem(val message: String) {
     REDUCED("学校返回的课程明显变少，已保留旧课表，请核对。"),
     GRADE_FORMAT("未能识别学校返回的成绩，未替换本地记录。"),
     EXAM_FORMAT("未能识别学校返回的考试安排，未替换本地记录。"),
+    ROOM_FORMAT("未能识别学校返回的空教室结果。"),
+    TERM_EMPTY("学校没有返回该学期的课程。"),
     TERM_MISMATCH("教务返回的学期与选择不一致，未替换本地记录。"),
     RESTRICTED("学校暂未开放这项查询，或需要先在教务系统完成确认。"),
     REPORT_EMPTY("学校本次返回空列表。下方为上次记录，请以教务系统为准。"),

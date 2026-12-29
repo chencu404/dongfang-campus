@@ -22,6 +22,7 @@ internal fun AccountPanel(vm: CampusViewModel, account: AccountView, sample: Boo
                           table: Timetable?, review: (Pending) -> Unit, showChanges: () -> Unit,
                           calendar: () -> Unit) {
     var logout by remember { mutableStateOf(false) }
+    var change by remember { mutableStateOf(false) }
     var help by remember { mutableStateOf(false) }
     Panel {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -105,24 +106,35 @@ internal fun AccountPanel(vm: CampusViewModel, account: AccountView, sample: Boo
     }
     Panel {
         Text("数据与隐私", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-        Text("仅与学校教务系统通信。密码不保存，会话、个人课表、成绩和考试加密存放在本机。退出后本机记录将清除。",
+        Text("教务数据只与学校系统通信。密码不保存，会话、课表、成绩、考试和个人内容加密存放在本机；待办附件和背景图片放在应用私有目录，未另行加密。天气默认关闭，开启后只向 Open-Meteo 发送学校所在区域的固定坐标。退出后教务和个人记录会清除，外观设置和背景图片保留。",
             Modifier.padding(top = 8.dp), color = colors.onSurfaceVariant, fontSize = 13.sp, lineHeight = 21.sp)
         TextButton(onClick = { help = true }) { Text("登录帮助") }
+        if (!sample) TextButton(onClick = { change = true }, enabled = !account.busy) { Text("更换教务账号") }
         if (!sample) OutlinedButton(onClick = { logout = true }, shape = ButtonShape,
             enabled = !account.busy, modifier = Modifier.fillMaxWidth()) {
             Text("退出并清除本机数据", color = colors.error)
         }
     }
     if (logout) SignOutDialog({ logout = false }) { vm.logout(); logout = false }
+    if (change) SwitchDialog({ change = false }) { vm.logout(keepEdits = true); change = false }
     if (help) LoginHelp { help = false }
 }
 
 @Composable
 internal fun SignOutDialog(close: () -> Unit, confirm: () -> Unit) {
     AlertDialog(onDismissRequest = close, title = { Text("清除本机记录？") }, text = {
-        Text("本机登录状态、课表、成绩、考试和校准日期将被清除。学校教务系统内的数据不受影响。")
+        Text("本机登录状态、课表、成绩和考试，以及本机所有账号的个人课程、备注、待办和附件都将被清除，无法恢复。需要保留时请先在「备份与清理」中导出。学校教务系统内的数据不受影响。")
     }, dismissButton = { TextButton(onClick = close) { Text("取消") } },
         confirmButton = { TextButton(onClick = confirm) { Text("确认清除", color = colors.error) } })
+}
+
+@Composable
+private fun SwitchDialog(close: () -> Unit, confirm: () -> Unit) {
+    AlertDialog(onDismissRequest = close, title = { Text("更换教务账号？") }, text = {
+        Text("当前账号的登录状态、课表、成绩、考试和其他学期存档会从本机清除，需要时可重新同步。\n\n" +
+            "个人课程、备注、调课和待办会加密留在本机，新账号看不到，用原账号重新登录后恢复。")
+    }, dismissButton = { TextButton(onClick = close) { Text("取消") } },
+        confirmButton = { TextButton(onClick = confirm) { Text("退出并更换") } })
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

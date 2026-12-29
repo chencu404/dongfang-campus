@@ -57,6 +57,11 @@ private class TestPortal : CampusPortal {
         }
         return ReportDownload(report, session)
     }
+    var previewError: Problem? = null
+    override suspend fun preview(student: String, session: Session, term: StudyTerm): Download {
+        previewError?.let { reject(it) }
+        return Download(Timetable(Term.defaultFor(term.year, term.semester), sample.courses.take(1)), session)
+    }
     override suspend fun refreshChallenge() {}
     override fun abandon() {}
 }
@@ -191,6 +196,45 @@ class CampusRepositoryTest {
         assertEquals(portal.sample, repo.state.value.table)
         assertNull(repo.state.value.pending)
         assertTrue(repo.state.value.changes.isEmpty())
+        // The finished semester is archived with its own calendar and can be read offline.
+        val archived = repo.state.value.terms.single()
+        assertEquals(full.term, archived.term)
+        assertEquals(full.courses.size - 1, archived.courses.size)
+    }
+
+    @Test fun previewsNeverReplaceTheCurrentTimetable() = runTest(dispatcher) {
+        enter()
+        val current = repo.state.value
+        val past = current.currentTerm!!.previous()
+        repo.previewTerm(past)
+        assertEquals(current.table, repo.state.value.table)
+        assertEquals(current.updated, repo.state.value.updated)
+        assertEquals(past, vault.read()!!.terms.single().term.studyTerm)
+        portal.previewError = Problem.RESTRICTED
+        assertTrue(runCatching { repo.previewTerm(past.previous()) }.isFailure)
+        assertTrue(repo.state.value.connected)
+        assertNull(repo.state.value.issue)
+        assertFalse(repo.state.value.busy)
+        assertTrue(runCatching { repo.previewTerm(current.currentTerm!!) }.isFailure)
+        portal.previewError = Problem.EXPIRED
+        assertTrue(runCatching { repo.previewTerm(past.previous()) }.isFailure)
+        assertFalse(repo.state.value.connected)
+        assertEquals(current.table, repo.state.value.table)
+        assertEquals(1, repo.state.value.terms.size)
+        repo.clearCache(CampusRepository.Cache.TERMS)
+        assertTrue(vault.read()!!.terms.isEmpty())
+        assertEquals(current.table, vault.read()!!.table)
+    }
+
+    @Test fun syncLogDistinguishesBackgroundRuns() = runTest(dispatcher) {
+        enter()
+        now += 1_800_000
+        portal.failure = IOException()
+        repo.sync(background = true)
+        val log = vault.read()!!.log
+        assertEquals(listOf(SyncEvent(now, true, Problem.NETWORK), SyncEvent(now - 1_800_000, false)), log)
+        repo.sync(background = true)
+        assertEquals(2, vault.read()!!.log.size)
     }
 
     @Test fun sessionExpiryDisablesBackgroundAndAllowsSameUserReauthentication() = runTest(dispatcher) {

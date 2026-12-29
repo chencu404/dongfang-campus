@@ -5,7 +5,7 @@ try {
     & .\gradlew.bat :android:assemblePreview :android:testDebugUnitTest :android:lintDebug :android:lintPreview testCampus --console=plain
     if ($LASTEXITCODE -ne 0) { throw "Gradle failed ($LASTEXITCODE)" }
     New-Item -ItemType Directory -Force out | Out-Null
-    $apk = 'out/dongfang-native-0.3.0.apk'
+    $apk = 'out/dongfang-native-1.0.0-rc.1.apk'
     Copy-Item -LiteralPath 'android/build/outputs/apk/preview/android-preview.apk' -Destination $apk
     Get-FileHash -LiteralPath $apk
 } finally {

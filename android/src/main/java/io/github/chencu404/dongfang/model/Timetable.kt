@@ -63,7 +63,10 @@ object Periods {
         "13:10" to "13:55", "14:00" to "14:45", "15:00" to "15:45", "15:50" to "16:35",
         "17:30" to "18:15", "18:20" to "19:05"
     )
-    fun slot(n: Int, delayed: Boolean = false) = when {
+    /** A user-defined plan replaces both school variants. */
+    @Volatile internal var custom: List<ClassTime>? = null
+    internal fun school(n: Int) = main[n - 1]
+    fun slot(n: Int, delayed: Boolean = false) = custom?.get(n - 1)?.let { it.begin to it.end } ?: when {
         delayed && n == 3 -> "10:00" to "10:45"
         delayed && n == 4 -> "10:50" to "11:35"
         else -> main[n - 1]

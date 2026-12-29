@@ -25,11 +25,17 @@ internal data class Record(
     val reports: List<Report> = emptyList(),
     val activeTerm: StudyTerm? = null,
     val pending: Pending? = null,
-    val changes: List<ChangeLog> = emptyList()
+    val changes: List<ChangeLog> = emptyList(),
+    val terms: List<Timetable> = emptyList(),
+    val log: List<SyncEvent> = emptyList()
 ) {
     val currentTerm get() = activeTerm ?: table?.term?.studyTerm ?: session?.homeTerm?.studyTerm
     override fun toString() = "Record(<redacted>)"
 }
+
+/** Outcome of one sync attempt. It holds no course, score, account or server text. */
+@Serializable
+internal data class SyncEvent(val at: Long, val background: Boolean, val problem: Problem? = null)
 
 internal interface Vault {
     fun read(): Record?
@@ -53,6 +59,10 @@ internal data class AccountView(
     val reports: List<Report> = emptyList(),
     val pending: Pending? = null,
     val changes: List<ChangeLog> = emptyList(),
+    /** Read-only copies of other semesters, newest first. */
+    val terms: List<Timetable> = emptyList(),
+    val log: List<SyncEvent> = emptyList(),
+    val owner: String? = null,
     val stage: Stage = Stage.IDLE
 ) {
     val periodic get() = connected && automatic
@@ -92,6 +102,9 @@ internal class CampusRepository(
             reports = user.reports,
             pending = user.pending,
             changes = user.changes,
+            terms = user.terms,
+            log = user.log,
+            owner = ownerKey(user.student),
             stage = stage
         )
     }
@@ -154,7 +167,7 @@ internal class CampusRepository(
         }
     }
 
-    suspend fun sync(manual: Boolean = false): Problem? = withContext(io) {
+    suspend fun sync(manual: Boolean = false, background: Boolean = false): Problem? = withContext(io) {
         val generation = completedSync
         lock.withLock {
             load()
@@ -174,14 +187,14 @@ internal class CampusRepository(
                 return@withLock user.issue
             }
             try {
-                syncLocked(user)
+                syncLocked(user, background)
             } finally {
                 publish()
             }
         }
     }
 
-    private suspend fun syncLocked(user: Record): Problem? {
+    private suspend fun syncLocked(user: Record, background: Boolean = false): Problem? {
         publish(Stage.SYNC)
         var firstIssue = downloadAndStore(user)
         val term = record?.currentTerm
@@ -195,6 +208,7 @@ internal class CampusRepository(
             }
         }
         completedSync++
+        record?.let { persist(it.copy(log = (listOf(SyncEvent(now(), background, firstIssue)) + it.log).take(40))) }
         return firstIssue
     }
 
@@ -283,8 +297,72 @@ internal class CampusRepository(
         }
         persist(user.copy(session = download.session, table = table, updated = finished,
             attempted = finished, issue = null, activeTerm = table.term.studyTerm, pending = null,
+            // The previous semester stays available offline with its own calendar.
+            terms = if (old != null && base == null && old.courses.isNotEmpty()) user.terms.with(old)
+                else user.terms.filterNot { it.term.sameAs(table.term) },
             changes = if (base == null) emptyList() else user.changes.plusLog(finished, table.changesFrom(base))))
         return null
+    }
+
+    private fun List<Timetable>.with(table: Timetable) = (filterNot { it.term.sameAs(table.term) } + table)
+        .sortedWith(compareByDescending<Timetable> { it.term.year }.thenByDescending { it.term.semester }).take(12)
+
+    /** Runs one extra read-only query. A failure never touches the current timetable or reports. */
+    private suspend fun <T> query(block: suspend (Record, Session) -> Pair<T, Session>): Pair<Record, T> {
+        load()
+        val user = record ?: reject(Problem.EXPIRED)
+        val session = user.session ?: reject(Problem.EXPIRED)
+        publish(Stage.SYNC)
+        try {
+            val (value, next) = block(user, session)
+            val updated = user.copy(session = next)
+            persist(updated)
+            return updated to value
+        } catch (e: Exception) {
+            val issue = e.problem()
+            if (issue.invalidatesSession) persist(user.copy(session = null, issue = issue))
+            throw e
+        }
+    }
+
+    suspend fun previewTerm(term: StudyTerm): Timetable = withContext(io) {
+        lock.withLock {
+            try {
+                val (user, table) = query { user, session ->
+                    if (user.currentTerm?.choices()?.contains(term) != true) reject(Problem.CALENDAR)
+                    if (term == user.table?.term?.studyTerm) reject(Problem.TERM_MISMATCH)
+                    val result = portal.preview(user.student, session, term)
+                    if (result.timetable.term.studyTerm != term) reject(Problem.TERM_MISMATCH)
+                    result.timetable.preservingCalendar(user.terms.firstOrNull { it.term.studyTerm == term }) to
+                        result.session
+                }
+                persist(user.copy(terms = user.terms.with(table)))
+                table
+            } finally {
+                publish()
+            }
+        }
+    }
+
+    suspend fun rooms(query: RoomQuery): RoomResult = withContext(io) {
+        lock.withLock {
+            try { query { _, session -> portal.rooms(session, query) }.second } finally { publish() }
+        }
+    }
+
+    enum class Cache { REPORTS, TERMS, HISTORY }
+
+    suspend fun clearCache(kind: Cache) = withContext(io) {
+        lock.withLock {
+            load()
+            val user = record ?: return@withLock
+            persist(when (kind) {
+                Cache.REPORTS -> user.copy(reports = user.reports.filter { it.term == user.currentTerm })
+                Cache.TERMS -> user.copy(terms = emptyList())
+                Cache.HISTORY -> user.copy(changes = emptyList(), log = emptyList())
+            })
+            publish()
+        }
     }
 
     /** Returns false when a newer result arrived after [reviewed] was shown, so nothing is applied unseen. */

@@ -3,6 +3,7 @@ package io.github.chencu404.dongfang.portal
 import io.github.chencu404.dongfang.model.CampusException
 import io.github.chencu404.dongfang.model.Course
 import io.github.chencu404.dongfang.model.Problem
+import io.github.chencu404.dongfang.model.StudyTerm
 import io.github.chencu404.dongfang.model.Term
 import io.github.chencu404.dongfang.model.Timetable
 import io.github.chencu404.dongfang.model.reject
@@ -139,6 +140,18 @@ internal object ScheduleParser {
         } catch (_: IllegalArgumentException) {
             reject(Problem.TABLE_FORMAT)
         }
+    }
+
+    /** The year and semester must both be stated, either for the student or on every course. */
+    fun confirmsTerm(raw: String, term: StudyTerm): Boolean {
+        val obj = Json.parseToJsonElement(raw.removePrefix("\uFEFF").trim()) as? JsonObject ?: return false
+        val body = obj["data"] as? JsonObject ?: obj
+        fun states(item: JsonObject?) = item != null &&
+            item.field("xnm", "XNM") == term.year.toString() &&
+            item.field("xqm", "XQM") in listOf(term.code, term.semester.toString())
+        val rows = (body["kbList"] as? JsonArray).orEmpty()
+        return states(body) || states(body["xsxx"] as? JsonObject) ||
+            rows.isNotEmpty() && rows.all { states(it as? JsonObject) }
     }
 
     private fun parseDay(row: JsonObject): Int {

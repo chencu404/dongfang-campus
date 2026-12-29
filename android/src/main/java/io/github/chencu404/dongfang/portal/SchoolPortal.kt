@@ -1,7 +1,10 @@
 package io.github.chencu404.dongfang.portal
 
+import io.github.chencu404.dongfang.model.CampusException
 import io.github.chencu404.dongfang.model.Problem
 import io.github.chencu404.dongfang.model.ReportKind
+import io.github.chencu404.dongfang.model.RoomQuery
+import io.github.chencu404.dongfang.model.RoomResult
 import io.github.chencu404.dongfang.model.StudyTerm
 import io.github.chencu404.dongfang.model.Term
 import io.github.chencu404.dongfang.model.Timetable
@@ -35,6 +38,9 @@ internal interface CampusPortal {
     suspend fun login(student: String, password: CharArray, captcha: String): Session
     suspend fun download(student: String, session: Session): Download
     suspend fun report(student: String, session: Session, kind: ReportKind, term: StudyTerm): ReportDownload
+    /** Reads another semester. Implementations must prove that the reply belongs to [term]. */
+    suspend fun preview(student: String, session: Session, term: StudyTerm): Download = reject(Problem.RESTRICTED)
+    suspend fun rooms(session: Session, query: RoomQuery): Pair<RoomResult, Session> = reject(Problem.RESTRICTED)
     val challenge: ByteArray?
     suspend fun refreshChallenge()
     fun abandon()
@@ -150,6 +156,39 @@ internal class SchoolPortal(
         val cookies = wire.snapshot()
         if (cookies.isEmpty()) reject(Problem.EXPIRED)
         return Download(timetable, Session(cookies, selected.term, session.routes))
+    }
+
+    override suspend fun preview(student: String, session: Session, term: StudyTerm): Download {
+        val wire = Transport(base, session.cookies, http)
+        if (wire.snapshot().isEmpty()) reject(Problem.EXPIRED)
+        val page = wire.request(TABLE_PAGE, forbidden = Problem.RESTRICTED)
+        if (page.url.encodedPath.endsWith("/$LOGIN")) reject(Problem.EXPIRED)
+        val own = ScheduleParser.selection(Jsoup.parse(page.text), session.homeTerm)
+        val selected = own.copy(term = Term.defaultFor(term.year, term.semester), semesterCode = term.code)
+        val form = FormBody.Builder().add("xnm", term.year.toString()).add("xqm", term.code).build()
+        val reply = wire.request("${selected.queryPath}?gnmkdm=N2151", form, TABLE_PAGE, ajax = true,
+            forbidden = Problem.RESTRICTED)
+        if (reply.url.encodedPath.endsWith("/$LOGIN")) reject(Problem.EXPIRED)
+        val table = try {
+            ScheduleParser.parse(reply.text, selected, student)
+        } catch (e: CampusException) {
+            reject(if (e.problem == Problem.CALENDAR) Problem.TERM_MISMATCH else e.problem)
+        }
+        if (table.courses.isEmpty()) reject(Problem.TERM_EMPTY)
+        // A server that ignores the choice would silently return the current semester instead.
+        if (!ScheduleParser.confirmsTerm(reply.text, term)) reject(Problem.TERM_MISMATCH)
+        val cookies = wire.snapshot()
+        if (cookies.isEmpty()) reject(Problem.EXPIRED)
+        return Download(table, Session(cookies, session.homeTerm, session.routes))
+    }
+
+    override suspend fun rooms(session: Session, query: RoomQuery): Pair<RoomResult, Session> {
+        val wire = Transport(base, session.cookies, http)
+        if (wire.snapshot().isEmpty()) reject(Problem.EXPIRED)
+        val result = RoomClient(wire).fetch(query)
+        val cookies = wire.snapshot()
+        if (cookies.isEmpty()) reject(Problem.EXPIRED)
+        return result to Session(cookies, session.homeTerm, session.routes)
     }
 
     override suspend fun report(

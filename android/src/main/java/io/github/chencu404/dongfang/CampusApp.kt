@@ -11,28 +11,48 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import io.github.chencu404.dongfang.data.AccountView
 import io.github.chencu404.dongfang.data.CampusRepository
+import io.github.chencu404.dongfang.data.DevicePersonalStores
 import io.github.chencu404.dongfang.data.DeviceVault
+import io.github.chencu404.dongfang.data.PersonalRepository
+import io.github.chencu404.dongfang.data.SettingsRepository
 import io.github.chencu404.dongfang.model.CampusException
 import io.github.chencu404.dongfang.model.Problem
 import io.github.chencu404.dongfang.portal.SchoolPortal
+import io.github.chencu404.dongfang.tools.WeatherSource
+import io.github.chencu404.dongfang.widget.Widgets
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
+@OptIn(FlowPreview::class)
 class CampusApp : Application() {
     internal val repository by lazy { CampusRepository(DeviceVault(this), SchoolPortal()) }
+    internal val personal by lazy { PersonalRepository(DevicePersonalStores(this)) }
+    internal val settings by lazy { SettingsRepository(this) }
+    internal val weather by lazy {
+        val prefs = getSharedPreferences("weather", Context.MODE_PRIVATE)
+        WeatherSource({ prefs.getString("json", null) }, { prefs.edit().putString("json", it).apply() })
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override fun onCreate() {
         super.onCreate()
         scope.launch {
             observePeriodicSync(repository.state, WorkManager.getInstance(this@CampusApp), WORK)
+        }
+        scope.launch {
+            // Any change the widgets show, once things have settled.
+            combine(repository.state.filter { it.loaded && !it.busy }, personal.state, settings.state, weather.state) { all -> all.toList() }
+                .debounce(1500).collect { Widgets.update(this@CampusApp) }
         }
     }
 
@@ -62,7 +82,7 @@ class TimetableWorker(context: Context, params: WorkerParameters) : CoroutineWor
         return try {
             repo.initialize()
             // A rejected/expired login is never retried here. Only a human can sign in.
-            repo.sync()
+            repo.sync(background = true)
             Result.success()
         } catch (e: CampusException) {
             if (e.problem == Problem.LOCAL && runAttemptCount == 0) Result.retry() else Result.success()

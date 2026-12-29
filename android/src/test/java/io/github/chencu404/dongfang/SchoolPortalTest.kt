@@ -198,6 +198,52 @@ class SchoolPortalTest {
         assertEquals("/jwglxt/cjcx/cjcx_cxXsgrcj.html?doType=query&gnmkdm=N305005", server.takeRequest().path)
     }
 
+    private val choice = """<select id=xnm><option selected value=2026></option></select>
+        <select id=xqm><option selected value=3></option></select>"""
+
+    @Test fun previewRequiresProofOfTheChosenSemester() = runBlocking {
+        val row = """"kcmc":"旧课","xqj":1,"jcs":"1-2","zcd":"1-8周""""
+        server.enqueue(response(choice))
+        server.enqueue(response("""{"kbList":[{$row,"xnm":"2025","xqm":"12"}]}"""))
+        val table = portal.preview("fixture", reportSession(), StudyTerm(2025, 2)).timetable
+        assertEquals(StudyTerm(2025, 2), table.term.studyTerm)
+        assertEquals("旧课", table.courses.single().name)
+        server.takeRequest()
+        assertEquals("xnm=2025&xqm=12", server.takeRequest().body.readUtf8())
+        for ((body, issue) in listOf(
+            """{"kbList":[{$row}]}""" to Problem.TERM_MISMATCH,
+            """{"kbList":[{$row,"xnm":"2026","xqm":"3"}]}""" to Problem.TERM_MISMATCH,
+            """{"kbList":[]}""" to Problem.TERM_EMPTY
+        )) {
+            server.enqueue(response(choice))
+            server.enqueue(response(body))
+            val failure = runCatching { portal.preview("fixture", reportSession(), StudyTerm(2025, 2)) }.exceptionOrNull()
+            assertEquals(body, issue, (failure as CampusException).problem)
+        }
+    }
+
+    @Test fun freeRoomsArePagedAndNeverBooked() = runBlocking {
+        val page = """<select id="xqh_id"><option value="1" selected>主校区</option><option value="2">南区</option></select>"""
+        server.enqueue(response(page))
+        server.enqueue(response("""{"totalResult":2,"items":[{"cdmc":"主楼101","jxlmc":"主楼","lch":"1","zws":"60"}]}"""))
+        server.enqueue(response("""{"totalResult":2,"items":[{"cdmc":"主楼201","jxlmc":"主楼","lch":"2"}]}"""))
+        val query = RoomQuery(StudyTerm(2026, 1), 5, 2, 5, 6)
+        val (result, _) = portal.rooms(reportSession(), query)
+        assertEquals(listOf("主楼101", "主楼201"), result.rooms.map { it.name })
+        assertEquals(60, result.rooms.first().seats)
+        assertEquals(2, result.campuses.size)
+        val requests = List(3) { server.takeRequest() }
+        assertTrue(requests.drop(1).all { it.path == "/jwglxt/cdjy/cdjy_cxKxcdlb.html?doType=query&gnmkdm=N2155" })
+        val body = requests[1].body.readUtf8()
+        assertTrue(body.contains("xqh_id=1") && body.contains("zcd=16&xqj=2&jcd=48"))
+        for ((html, issue) in listOf("<p>无权限</p>" to Problem.RESTRICTED, "<p>x</p>" to Problem.RESTRICTED,
+            page.replace("option value", "option data") to Problem.ROOM_FORMAT)) {
+            server.enqueue(response(html))
+            val failure = runCatching { portal.rooms(reportSession(), query) }.exceptionOrNull()
+            assertEquals(html, issue, (failure as CampusException).problem)
+        }
+    }
+
     companion object {
         private val keyJson by lazy {
             val public = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair().public as RSAPublicKey

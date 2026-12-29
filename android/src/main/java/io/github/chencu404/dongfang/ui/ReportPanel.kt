@@ -32,7 +32,7 @@ internal fun ProtectReport() {
 @Composable
 internal fun ReportPanel(
     kind: ReportKind, current: StudyTerm, term: StudyTerm, account: AccountView, sample: Boolean,
-    now: LocalDateTime, maskGrades: Boolean, toggleMask: () -> Unit,
+    now: LocalDateTime, table: Timetable?, maskGrades: Boolean, toggleMask: () -> Unit,
     select: (Int) -> Unit, refresh: () -> Unit
 ) {
     if (!sample) ProtectReport()
@@ -107,7 +107,7 @@ internal fun ReportPanel(
                 onClick = { select(1) }) { Text("查看上一学期") }
         }
         grades -> GradePanel(report.grades, maskGrades, toggleMask)
-        else -> ExamPanel(report.exams, now, issue != null)
+        else -> ExamPanel(report.exams, now, issue != null, table?.takeIf { it.term.studyTerm == term })
     }
     if (!sample && report != null && report.updated > 0L) {
         Text("上次同步  ${stamp(report.updated)}  ·  北京时间", fontSize = 12.sp, color = colors.onSurfaceVariant)

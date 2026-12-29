@@ -9,7 +9,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.*
+import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.core.view.WindowCompat
+import io.github.chencu404.dongfang.model.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,10 +62,57 @@ internal val colors: ColorScheme @Composable get() = MaterialTheme.colorScheme
 internal val CardShape = RoundedCornerShape(24.dp)
 internal val ButtonShape = RoundedCornerShape(16.dp)
 
-@Composable
-internal fun DongfangTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Night else Day, content = content)
+internal val LocalDark = staticCompositionLocalOf { false }
+
+/** Primary, primary container and its text, in light and dark. The sunset values are the original palette. */
+internal fun Accent.tones(dark: Boolean): List<Color> = when (this) {
+    Accent.SUNSET -> if (dark) listOf(Color(0xffffa981), Color(0xff471800), Color(0xff522919), Color(0xffffceae))
+        else listOf(Color(0xffc9481c), Color.White, Color(0xffffeadc), Color(0xff923817))
+    Accent.LAKE -> if (dark) listOf(Color(0xff9ecbff), Color(0xff00325a), Color(0xff1c3a57), Color(0xffd0e4ff))
+        else listOf(Color(0xff1f66a8), Color.White, Color(0xffe0eefc), Color(0xff174b7c))
+    Accent.PINE -> if (dark) listOf(Color(0xff8fd8b5), Color(0xff00391f), Color(0xff1c4433), Color(0xffbdeed3))
+        else listOf(Color(0xff1f7352), Color.White, Color(0xffdff3e8), Color(0xff17553d))
+    Accent.PLUM -> if (dark) listOf(Color(0xffe5b6e8), Color(0xff43194a), Color(0xff4c2f51), Color(0xfff7d8f8))
+        else listOf(Color(0xff8a3f8f), Color.White, Color(0xfff8e6f8), Color(0xff69306d))
 }
+
+@Composable
+internal fun DongfangTheme(settings: Settings = Settings(), content: @Composable () -> Unit) {
+    val dark = when (settings.mode) {
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+    val (main, onMain, soft, onSoft) = settings.accent.tones(dark)
+    val scheme = (if (dark) Night else Day).copy(primary = main, onPrimary = onMain,
+        primaryContainer = soft, onPrimaryContainer = onSoft)
+    val window = LocalActivity.current?.window
+    if (window != null) SideEffect {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+    }
+    CompositionLocalProvider(LocalDark provides dark) { MaterialTheme(colorScheme = scheme, content = content) }
+}
+
+private val palettes = listOf(
+    Color(0xffe5efff) to Color(0xff25588e), Color(0xffffead9) to Color(0xffaa411d),
+    Color(0xffeeebff) to Color(0xff644798), Color(0xffddf3ea) to Color(0xff17634d),
+    Color(0xfffff2d1) to Color(0xff835714), Color(0xffffe3ea) to Color(0xffa03355)
+)
+
+internal fun tones(index: Int, dark: Boolean): Pair<Color, Color> {
+    val pair = palettes[Math.floorMod(index, palettes.size)]
+    return if (dark) pair.second.copy(alpha = .52f) to pair.first else pair
+}
+
+/** The sixth colour is only used when chosen by hand, so automatic colours stay as they were. */
+internal fun lessonTones(lesson: Lesson, dark: Boolean) =
+    tones(lesson.color ?: Math.floorMod(lesson.course.name.hashCode(), 5), dark)
+
+@Composable
+internal fun palette() = palettes.indices.map { tones(it, LocalDark.current) }
 
 @Composable
 internal fun Brand(modifier: Modifier = Modifier) {
@@ -97,7 +150,7 @@ internal fun Notice(message: String, error: Boolean = false, action: String? = n
 /** Original winter campus illustration, drawn directly by Compose at the current display density. */
 @Composable
 internal fun CampusScene(modifier: Modifier = Modifier) {
-    val night = isSystemInDarkTheme()
+    val night = LocalDark.current
     Canvas(modifier) {
         val k = minOf(size.width / 390f, size.height / 178f)
         val sky = if (night) 0.65f else 1f

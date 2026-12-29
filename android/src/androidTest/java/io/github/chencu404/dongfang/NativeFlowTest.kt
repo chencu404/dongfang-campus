@@ -1,7 +1,10 @@
 package io.github.chencu404.dongfang
 
 import android.app.Application
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -10,10 +13,12 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.chencu404.dongfang.data.*
 import io.github.chencu404.dongfang.model.*
 import io.github.chencu404.dongfang.portal.*
+import io.github.chencu404.dongfang.tools.WeatherSource
 import io.github.chencu404.dongfang.ui.DongfangTheme
 import java.time.LocalDate
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
+import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -58,21 +63,46 @@ private class Fixture : CampusPortal, Vault {
     override fun clear() { stored = null }
 }
 
+private class FixtureStores : PersonalStores {
+    val saved = mutableMapOf<String, Personal>()
+    override fun open(owner: String) = object : Store<Personal> {
+        override fun read() = saved[owner]
+        override fun write(value: Personal) { saved[owner] = value }
+        override fun clear() { saved -= owner }
+    }
+    override fun clearAll() = saved.clear()
+}
+
 @RunWith(AndroidJUnit4::class)
 class NativeFlowTest {
     @get:Rule val ui = createComposeRule()
     private val source = Fixture()
     private val repo = CampusRepository(source, source)
     private lateinit var vm: CampusViewModel
+    private val stores = FixtureStores()
+    private var preferences: String? = null
+
+    @After fun restoreSchoolTimes() { Periods.custom = null }
 
     @Before fun open() {
         runBlocking { repo.initialize() }
-        vm = CampusViewModel(ApplicationProvider.getApplicationContext<Application>(), repo)
-        ui.setContent { DongfangTheme { CampusRoot(vm) } }
+        vm = CampusViewModel(ApplicationProvider.getApplicationContext<Application>(), repo,
+            PersonalRepository(stores), SettingsRepository({ preferences }, { preferences = it }),
+            WeatherSource({ null }, {}))
+        ui.setContent {
+            val settings by vm.settings.collectAsState()
+            DongfangTheme(settings) { CampusRoot(vm) }
+        }
     }
 
     private fun until(check: () -> Boolean) {
-        ui.waitUntil(timeoutMillis = 15_000, condition = check)
+        try {
+            ui.waitUntil(timeoutMillis = 15_000, condition = check)
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            val state = repo.state.value
+            throw AssertionError("reads=${source.reads} reports=${source.reportReads} busy=${state.busy} " +
+                "issue=${state.issue} edits=${stores.saved.values}", e)
+        }
         ui.waitForIdle()
     }
     private fun click(tag: String) = ui.onNodeWithTag(tag).performScrollTo().performClick()
@@ -274,6 +304,121 @@ class NativeFlowTest {
         ui.onNodeWithText("知道了").performClick()
         until { source.stored?.changes?.single()?.seen == true }
         ui.onNodeWithText("课表有 1 处变动，已更新。").assertDoesNotExist()
+    }
+
+    private val mine get() = stores.saved.values.single()
+
+    @Test fun personalCourseSurvivesResyncAndCanBeHiddenMovedAndUndone() {
+        signIn()
+        click("addEntry")
+        ui.onNodeWithTag("entryName").performTextInput("测试选修")
+        ui.onNodeWithTag("save").performClick()
+        until { stores.saved.isNotEmpty() && mine.entries.size == 1 }
+        click("refresh") // The header scrolls with the page.
+        until { source.reads == 2 && !repo.state.value.busy }
+        assertEquals("测试选修", mine.entries.single().name)
+
+        // Move one session of the first class today by a long press in the week view.
+        val today = LocalDate.now(beijing)
+        ui.onNodeWithTag("tab1").performClick()
+        ui.onNodeWithTag("cell${today.dayOfWeek.value}-5").performScrollTo().performTouchInput { longClick() }
+        ui.onNodeWithText("调整本次上课").assertExists()
+        repeat(4) { ui.onNodeWithContentDescription("开始节次 增加").performScrollTo().performClick() }
+        ui.onNodeWithTag("save").performClick()
+        until { mine.moves.size == 1 }
+        // performScrollTo only moves the nearest scroller, which is the horizontal one here.
+        ui.onRoot().performTouchInput { swipe(center, topCenter) }
+        ui.onNodeWithTag("cell${today.dayOfWeek.value}-9").assertIsDisplayed().performClick()
+        ui.onNodeWithText("撤销调课").performScrollTo().performClick()
+        until { mine.moves.isEmpty() }
+        ui.onRoot().performTouchInput { swipe(center, bottomCenter) }
+        ui.onNodeWithTag("cell${today.dayOfWeek.value}-5").assertExists()
+
+        ui.onNodeWithTag("cell${today.dayOfWeek.value}-5").performScrollTo().performClick()
+        ui.onNodeWithTag("editCourse0").performScrollTo().performClick()
+        ui.onNodeWithTag("note").performScrollTo().performTextInput("带电脑")
+        ui.onNodeWithTag("hide").performScrollTo().performClick()
+        ui.onNodeWithTag("save").performClick()
+        until { mine.styles.size == 1 }
+        ui.onNodeWithTag("cell${today.dayOfWeek.value}-5").assertDoesNotExist()
+        ui.onNodeWithTag("tab4").performClick()
+        click("pageADJUST")
+        ui.onNodeWithText("恢复显示").performScrollTo().performClick()
+        until { mine.styles.values.single().let { !it.hidden && it.note == "带电脑" } }
+        assertEquals(source.stored?.table, repo.state.value.table)
+    }
+
+    @Test fun taskFlowSearchAndToolPages() {
+        signIn()
+        ui.onNodeWithTag("tab4").performClick()
+        click("pageTASKS")
+        click("addTask")
+        ui.onNodeWithTag("taskTitle").performTextInput("实验报告")
+        ui.onNodeWithTag("save").performClick()
+        until { stores.saved.isNotEmpty() && mine.tasks.size == 1 }
+        ui.onNodeWithContentDescription("完成 实验报告").performScrollTo().performClick()
+        until { mine.tasks.single().done }
+
+        ui.onNodeWithTag("tab0").performClick()
+        click("search")
+        ui.onNodeWithTag("searchField").performTextInput("数据结构")
+        ui.onNodeWithTag("hitCOURSE0").assertExists()
+        // The score is not part of a search result, so hiding grades still works.
+        ui.onNodeWithText("92").assertDoesNotExist()
+        ui.onNodeWithTag("searchField").performTextClearance()
+        ui.onNodeWithTag("searchField").performTextInput("实验报告")
+        click("hitTASK0")
+        ui.onNodeWithTag("addTask").assertExists()
+
+        for (page in io.github.chencu404.dongfang.ui.Page.entries) {
+            ui.onNodeWithTag("tab4").performClick()
+            click("page${page.name}")
+            ui.onNodeWithTag("back").assertExists()
+            ui.waitForIdle()
+        }
+        assertFalse(ui.onNodeWithTag("report").fetchSemanticsNode().config
+            .getOrNull(SemanticsProperties.Text).toString().contains("1234"))
+        ui.onNodeWithTag("tab4").performClick()
+        click("pageEXPORT")
+        until { ui.onAllNodes(hasContentDescription("课表 预览")).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("shareIcs").performScrollTo().assertIsEnabled()
+    }
+
+    @Test fun customTimesHomeLayoutAndWeekendSetting() {
+        signIn()
+        ui.onNodeWithTag("tab4").performClick()
+        click("pagePERIODS")
+        ui.onNodeWithText("冬季").performScrollTo().performClick()
+        ui.onNodeWithText("推迟 10 分").performScrollTo().performClick()
+        until { vm.settings.value.winter.first().begin == "08:10" }
+        ui.onNodeWithTag("showWeekend").performScrollTo().performClick()
+        ui.onNodeWithTag("tab1").performClick()
+        ui.onNodeWithText("08:10").assertExists()
+        ui.onNodeWithText("周六").assertDoesNotExist()
+        ui.onNodeWithTag("tab4").performClick()
+        click("pageSTYLE")
+        click("moduleTOMORROW")
+        ui.onNodeWithTag("tab0").performClick()
+        ui.onNodeWithTag("tomorrow").assertDoesNotExist()
+        assertTrue(preferences!!.contains("TOMORROW"))
+        assertFalse(preferences!!.contains("1234"))
+    }
+
+    @Test fun switchingAccountsHidesEditsButKeepsThemForTheirOwner() {
+        signIn()
+        vm.edit { it.copy(countdowns = listOf(Countdown("c", "我的倒计时", "2099-01-01"))) }
+        until { stores.saved.isNotEmpty() }
+        ui.onNodeWithTag("tab4").performClick()
+        ui.onNodeWithText("更换教务账号").performScrollTo().performClick()
+        ui.onNodeWithText("退出并更换").performClick()
+        until { repo.state.value.masked == null }
+        assertNull(source.stored)
+        until { vm.personal.value.empty }
+        assertEquals(1, mine.countdowns.size)
+        ui.onNodeWithTag("student").performTextInput("fixture1234")
+        ui.onNodeWithTag("password").performTextInput("mock-only")
+        ui.onNodeWithTag("password").performImeAction()
+        until { vm.personal.value.countdowns.size == 1 }
     }
 
     @Test fun explicitButtonSubmitsExactlyOnce() {
