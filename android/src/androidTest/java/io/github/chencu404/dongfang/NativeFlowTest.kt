@@ -107,7 +107,12 @@ class NativeFlowTest {
     private var preferences: String? = null
     /** What GitHub answers. Without it the request fails before anything leaves the device. */
     @Volatile private var published: String? = null
+    /** Where the release page leads while the interface refuses to answer. */
+    @Volatile private var moved: String? = null
     private val updates = UpdateSource({ null }, {}, "1.1.0", client = OkHttpClient.Builder().addInterceptor { chain ->
+        val target = moved
+        if (target != null && chain.request().url.host == "github.com") return@addInterceptor Response.Builder().request(chain.request())
+            .protocol(Protocol.HTTP_1_1).code(302).message("Found").header("Location", target).body("".toResponseBody()).build()
         val body = published ?: throw IOException("offline test")
         Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
             .body(body.toResponseBody()).build()
@@ -330,9 +335,15 @@ class NativeFlowTest {
         click("checkUpdate")
         until { vm.updateFailed }
         ui.onNodeWithText("暂时连不上 GitHub，请换个网络或稍后再试。").assertExists()
-        published = """{"tag_name":"v9.0.0","body":"- 虚构的新功能","assets":[]}"""
+        moved = "https://github.com/chencu404/dongfang-campus/releases/tag/v8.0.0"
         ui.onNodeWithText("重试").performClick()
         until { vm.updates.state.value.news != null }
+        ui.onNodeWithText("新版本 8.0.0").assertExists()
+        ui.onNodeWithText("这次没有读到更新内容，可以在下载页查看。").assertExists()
+        ui.onNodeWithText("打开下载页").assertExists()
+        published = """{"tag_name":"v9.0.0","body":"- 虚构的新功能","assets":[]}"""
+        ui.runOnUiThread { vm.checkUpdate(force = true) }
+        until { vm.updates.state.value.news?.version == "9.0.0" }
         close()
         tab(0)
         ui.onNodeWithText("新版本 9.0.0 可以下载了。").assertExists()

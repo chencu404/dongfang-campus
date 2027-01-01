@@ -47,15 +47,21 @@ internal data class UpdateState(
     }
 }
 
-/** Asks GitHub for the latest public release. The request holds no account, device, version or cookie. */
+/**
+ * Asks GitHub for the latest public release. The request holds no account, device, version or cookie.
+ * The interface answers only 60 times an hour for everyone behind one address, which a campus network uses up quickly.
+ * The release page has no such limit, but tells only the version.
+ */
 internal class UpdateSource(
     load: () -> String?, private val save: (String) -> Unit, current: String,
     private val url: HttpUrl = "https://api.github.com/repos/chencu404/dongfang-campus/releases/latest".toHttpUrl(),
+    private val page: HttpUrl = RELEASES.toHttpUrl(),
     client: OkHttpClient = OkHttpClient(), private val io: CoroutineDispatcher = Dispatchers.IO,
     private val now: () -> Long = System::currentTimeMillis
 ) {
     private val http = client.newBuilder().cookieJar(CookieJar.NO_COOKIES).followSslRedirects(false)
         .callTimeout(15, TimeUnit.SECONDS).build()
+    private val direct = http.newBuilder().followRedirects(false).build()
     private val lock = Mutex()
     private val mutable = MutableStateFlow((load()?.let { runCatching { Json.decodeFromString<UpdateState>(it) }.getOrNull() }
         ?: UpdateState()).copy(current = current))
@@ -71,7 +77,12 @@ internal class UpdateSource(
         val old = state.value
         if (!force && (now() - old.checked in 0 until DAY || now() - old.tried in 0 until HOUR)) return true
         try {
-            val release = runInterruptible(io) { fetch() }
+            val release = try { runInterruptible(io) { fetch() } } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                val version = runInterruptible(io) { version() }
+                // What is already known about this version says more.
+                old.latest?.takeIf { it.version == version } ?: Release(version, emptyList(), RELEASES)
+            }
             put(state.value.copy(checked = now(), tried = now(), latest = release))
             true
         } catch (e: CancellationException) {
@@ -94,17 +105,29 @@ internal class UpdateSource(
         }
     }
 
+    /** The page of the latest release is a redirect to the page of its tag. */
+    private fun version(): String {
+        direct.newCall(Request.Builder().url(page).head().header("User-Agent", "okhttp").build()).execute().use { reply ->
+            check(reply.isRedirect)
+            val target = reply.header("Location").orEmpty()
+            check(target.startsWith(TAG))
+            return plain(target.removePrefix(TAG))
+        }
+    }
+
     companion object {
         private const val HOUR = 3_600_000L
         private const val DAY = 24 * HOUR
         private const val LIMIT = 262_144L
         private const val OWNER = "https://github.com/chencu404/"
+        private const val TAG = "${OWNER}dongfang-campus/releases/tag/"
+
+        private fun plain(tag: String) = tag.removePrefix("v").also { check(Regex("""\d{1,5}\.\d{1,5}\.\d{1,5}""").matches(it)) }
 
         fun parse(raw: String): Release {
             val root = Json.parseToJsonElement(raw).jsonObject
             fun JsonObject.text(name: String) = (get(name) as? JsonPrimitive)?.contentOrNull
-            val version = checkNotNull(root.text("tag_name")).removePrefix("v")
-            check(Regex("""\d{1,5}\.\d{1,5}\.\d{1,5}""").matches(version))
+            val version = plain(checkNotNull(root.text("tag_name")))
             val file = (root["assets"] as? JsonArray).orEmpty().map { it.jsonObject }.firstOrNull {
                 it.text("name")?.endsWith(".apk") == true && it.text("browser_download_url")?.startsWith(OWNER) == true
             }

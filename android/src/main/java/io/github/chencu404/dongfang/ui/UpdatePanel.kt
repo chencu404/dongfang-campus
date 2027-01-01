@@ -39,6 +39,7 @@ internal fun UpdateSheet(vm: CampusViewModel, automatic: Boolean, close: () -> U
                     Text("•", style = type.bodyLarge, color = colors.primary)
                     Text(note, style = type.bodyLarge)
                 }
+                if (release.notes.isEmpty()) Text("这次没有读到更新内容，可以在下载页查看。", style = type.bodyLarge)
                 IconLine(Glyphs.Save, "下载后打开安装包，直接覆盖安装", "课表、待办和登录状态都会保留。请只安装从发布页下载的文件。")
             }
             vm.checkingUpdate -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
