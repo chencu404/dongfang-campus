@@ -15,7 +15,7 @@ internal fun Timetable.toIcs(exams: List<Sitting>, personal: Personal, options: 
     val stamp = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")
     fun utc(time: LocalDateTime) = time.atZone(beijing).withZoneSameInstant(ZoneOffset.UTC).format(stamp)
     val lines = mutableListOf("BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//DongfangCampus//CN", "CALSCALE:GREGORIAN",
-        "X-WR-CALNAME:东方课表", "X-WR-TIMEZONE:Asia/Shanghai")
+        "X-WR-CALNAME:东方晓课", "X-WR-TIMEZONE:Asia/Shanghai")
     fun event(title: String, date: LocalDate, begin: LocalTime, end: LocalTime, place: String, note: String) {
         val id = MessageDigest.getInstance("SHA-256").digest("$title|$date|$begin|$end|$place".toByteArray())
             .take(12).joinToString("") { "%02x".format(it) }

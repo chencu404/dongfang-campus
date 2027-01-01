@@ -172,7 +172,7 @@ internal object Render {
             fill.color = tones(i, options.dark).second.toArgb()
             canvas.drawRoundRect(RectF(72f, y + 48f, 72f + 936f * course.total / max, y + 62f), 7f, 7f, fill)
         }
-        canvas.block("由东方课表在本机生成", paint(28f, ink.soft), 72f, height - 80f, 936f, 1, true)
+        canvas.block("由东方晓课在本机生成", paint(28f, ink.soft), 72f, height - 80f, 936f, 1, true)
         return bitmap
     }
 }

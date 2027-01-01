@@ -53,7 +53,7 @@ internal fun LicensePage(nav: Nav) {
     }
     val links = LocalUriHandler.current
     Frame(Page.LICENSES.title, nav.back) {
-        Group("东方课表") {
+        Group("东方晓课 Eastlight") {
             Caption("Copyright (C) 2026–2027 chencu404。程序代码以 GNU GPL 3.0 发布，可以使用、学习、修改和分发，分发时需要同样提供源码。程序按现状提供，不附带任何担保。",
                 Modifier.padding(16.dp, 12.dp))
             Line()

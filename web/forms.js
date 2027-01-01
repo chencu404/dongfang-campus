@@ -32,7 +32,7 @@ function settings() {
       btn('import', '批量导入课表', 'soft wide') +
       (sample ? '' : btn('backup', '导出个人备份', 'soft wide')) +
       btn('restore', '从备份恢复', 'soft wide') +
-      '<p>东方课表 0.1.0 · 第三方应用</p><p>课表仅存在本机，卸载或清理存储会丢失记录。仅在主动导入时读取课表，未接入自动同步。</p>' +
+      '<p>东方晓课 0.1.0 · 第三方应用</p><p>课表仅存在本机，卸载或清理存储会丢失记录。仅在主动导入时读取课表，未接入自动同步。</p>' +
       external(times, '教务处上课时间表'),
   );
 }
@@ -135,7 +135,7 @@ function restore() {
     '恢复备份',
     form(
       'restore',
-      '<label>粘贴东方课表个人备份<textarea name="raw" required></textarea></label>',
+      '<label>粘贴东方晓课个人备份<textarea name="raw" required></textarea></label>',
       '检查备份',
     ),
   );

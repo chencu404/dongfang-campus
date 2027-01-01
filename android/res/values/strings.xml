@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">东方课表</string>
+    <string name="app_name">东方晓课</string>
     <string name="share_target">存为课表待办</string>
     <string name="widget_today">今日课表</string>
     <string name="widget_next">下一节课</string>

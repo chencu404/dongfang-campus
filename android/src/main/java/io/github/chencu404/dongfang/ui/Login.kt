@@ -91,11 +91,11 @@ internal fun LoginScreen(vm: CampusViewModel, account: AccountView) {
                 Spacer(Modifier.weight(1f))
                 TextButton({ help = true }, colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current)) { Text("登录帮助") }
             }
-            if (low) Heading("东方课表", Modifier.padding(start = 24.dp, bottom = 6.dp))
+            if (low) Heading("东方晓课", Modifier.padding(start = 24.dp, bottom = 6.dp))
             else Row(Modifier.padding(start = 24.dp).then(if (split) Modifier.weight(1f) else Modifier.heightIn(min = 244.dp).height(IntrinsicSize.Min))) {
                 // The space below keeps the white text off the snow.
                 Column(Modifier.weight(1f).padding(top = 4.dp, bottom = 70.dp)) {
-                    Text("东方课表", style = type.displaySmall, maxLines = 1, softWrap = false)
+                    Text("东方晓课", style = type.displaySmall, maxLines = 1, softWrap = false)
                     Text("黑龙江东方学院\n课表、成绩和考试", Modifier.padding(top = 4.dp), style = type.bodyMedium)
                 }
                 // The character stands in the snow, in front of the campus.
@@ -234,7 +234,7 @@ internal fun LoginHelp(close: () -> Unit) {
             shape = ButtonShape) { Text("打开学校教务入口") }
     }) {
         IconLine(Glyphs.Mine, "使用教务系统的学号和密码", "忘记密码、需要短信确认或账号受限时，请在学校官方入口处理。")
-        IconLine(Glyphs.Lock, "密码默认不保存", "东方课表是独立第三方应用。登录信息通过 HTTPS 直接发送至 jw.hljeu.edu.cn。打开“保持登录”后，密码会加密存放在本机。课表、成绩、考试与会话加密存放在本机，退出后清除。")
+        IconLine(Glyphs.Lock, "密码默认不保存", "东方晓课是独立第三方应用。登录信息通过 HTTPS 直接发送至 jw.hljeu.edu.cn。打开“保持登录”后，密码会加密存放在本机。课表、成绩、考试与会话加密存放在本机，退出后清除。")
         IconLine(Glyphs.Sync, "登录后立即同步", "开启自动同步后每隔约 6 小时尝试更新，实际时间由系统安排。登录过期时可继续离线查看已同步的数据。打开“保持登录”后会自动重新登录，遇到验证码时仍需要你填写。")
         if (error) Notice("未找到浏览器，请手动访问 jw.hljeu.edu.cn。", error = true)
     }

@@ -208,7 +208,7 @@ internal fun WidgetPage(scene: Scene, nav: Nav) {
     val vm = scene.vm
     val context = LocalContext.current
     Frame(Page.WIDGETS.title, nav.back) {
-        Remark("组件会显示数据更新时间，断网时继续显示本机记录，不显示座位号和成绩。也可以长按桌面空白处，在小组件里找到“东方课表”添加。")
+        Remark("组件会显示数据更新时间，断网时继续显示本机记录，不显示座位号和成绩。也可以长按桌面空白处，在小组件里找到“东方晓课”添加。")
         for (kind in WidgetKind.entries) {
             val options = scene.settings.widgets[kind] ?: WidgetOptions()
             fun set(value: WidgetOptions) = vm.configure { it.copy(widgets = it.widgets + (kind to value)) }
@@ -263,7 +263,7 @@ internal fun DataPage(scene: Scene, nav: Nav) {
             SwitchRow("个人课程、备注、调课和待办", withPersonal, "文件未加密，可能含个人内容，请妥善保管") { withPersonal = it }
             Caption("不含密码、登录状态、教务课表、成绩、考试、附件和好友课表。")
             Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({ saver.launch("东方课表备份.json") }, Modifier.weight(1f), withSettings || withPersonal, ButtonShape) { Text("导出") }
+                Button({ saver.launch("东方晓课备份.json") }, Modifier.weight(1f), withSettings || withPersonal, ButtonShape) { Text("导出") }
                 OutlinedButton({ opener.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }, Modifier.weight(1f), shape = ButtonShape) {
                     Text("从备份恢复")
                 }

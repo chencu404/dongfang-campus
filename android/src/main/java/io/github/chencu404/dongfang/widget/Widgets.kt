@@ -101,7 +101,7 @@ internal object Widgets {
         views.setInt(R.id.back, "setColorFilter", paper.card.toArgb())
         views.setTextColor(R.id.title, main)
         views.setTextColor(R.id.footer, soft)
-        views.setTextViewText(R.id.footer, if (data.updated > 0) "更新于 ${stamp(data.updated)}" else "东方课表")
+        views.setTextViewText(R.id.footer, if (data.updated > 0) "更新于 ${stamp(data.updated)}" else "东方晓课")
         views.setOnClickPendingIntent(R.id.root, PendingIntent.getActivity(context, 0,
             Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
         val today = data.now.toLocalDate()
@@ -157,7 +157,7 @@ internal object Widgets {
                 views.setTextColor(R.id.place, soft)
                 views.setTextColor(R.id.timer, main)
                 views.setTextViewText(R.id.title, when {
-                    plan == null -> "东方课表"
+                    plan == null -> "东方晓课"
                     !isToday -> "明天首项"
                     next.active -> "正在进行"
                     else -> "下一项"

@@ -96,7 +96,7 @@ internal fun MineTab(scene: Scene, nav: Nav, review: (Pending) -> Unit, showChan
                 Line(52.dp)
                 ListRow("退出并清除本机数据", icon = Glyphs.Leave, danger = true, enabled = !account.busy, onClick = { asking = "leave" })
             }
-            Text("东方课表 ${BuildConfig.VERSION_NAME}\n独立开发，不是学校官方应用", Modifier.fillMaxWidth(), style = type.labelMedium,
+            Text("东方晓课 Eastlight ${BuildConfig.VERSION_NAME}\n独立开发，不是学校官方应用", Modifier.fillMaxWidth(), style = type.labelMedium,
                 color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
         }
     }

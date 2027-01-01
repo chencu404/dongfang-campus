@@ -107,7 +107,7 @@ internal fun ExportPage(scene: Scene, table: Timetable, nav: Nav) {
                 "导入后不会随教务自动更新，时间不完整的考试不会导出。", Modifier.padding(vertical = 6.dp))
             Button({
                 scope.launch {
-                    val file = withContext(Dispatchers.IO) { Files.prepare(context.applicationContext, "东方课表.ics") { it.writeText(text) } }
+                    val file = withContext(Dispatchers.IO) { Files.prepare(context.applicationContext, "东方晓课.ics") { it.writeText(text) } }
                     Files.share(context, file, "text/calendar")
                 }
             }, Modifier.fillMaxWidth().padding(top = 6.dp).testTag("shareIcs"), shape = ButtonShape) { Text("导出日历文件") }

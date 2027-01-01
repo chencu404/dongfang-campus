@@ -686,6 +686,7 @@ class NativeFlowTest {
         assertNull(source.stored)
         until { vm.personal.value.empty }
         assertEquals(1, mine.countdowns.size)
+        until { ui.onAllNodesWithTag("student").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithTag("student").performTextInput("fixture1234")
         ui.onNodeWithTag("password").performTextInput("mock-only")
         ui.onNodeWithTag("password").performImeAction()
