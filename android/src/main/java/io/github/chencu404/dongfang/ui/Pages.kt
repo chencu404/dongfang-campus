@@ -29,7 +29,8 @@ internal enum class Page(val title: String, val icon: ImageVector, val inSample:
     PERIODS("作息与周表", Glyphs.Clock),
     WIDGETS("桌面组件", Glyphs.Widgets),
     DATA("备份与清理", Glyphs.Drive),
-    DIAGNOSTICS("同步诊断", Glyphs.Pulse, false)
+    DIAGNOSTICS("同步诊断", Glyphs.Pulse, false),
+    LICENSES("开源许可", Glyphs.Code)
 }
 
 @Composable
@@ -45,6 +46,7 @@ internal fun PageHost(page: Page, scene: Scene, nav: Nav) {
         Page.DIAGNOSTICS -> DiagnosticsPage(scene, nav)
         Page.TERMS -> TermsPage(scene, nav)
         Page.POWER -> PowerPage(scene, nav)
+        Page.LICENSES -> LicensePage(nav)
         else -> if (table == null) Frame(page.title, nav.back) { NoTable(scene, scene.vm::sync) } else when (page) {
             Page.ADJUST -> AdjustPage(scene, table, nav)
             Page.CALENDAR -> CalendarPage(scene, table, nav)

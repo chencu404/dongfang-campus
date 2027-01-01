@@ -588,6 +588,8 @@ class NativeFlowTest {
             ui.onNodeWithTag("back").assertExists()
             ui.waitForIdle()
         }
+        tab(4)
+        click("pageDIAGNOSTICS")
         assertFalse(ui.onNodeWithTag("report").fetchSemanticsNode().config
             .getOrNull(SemanticsProperties.Text).toString().contains("1234"))
         tab(4)
@@ -750,5 +752,20 @@ class NativeFlowTest {
         ui.onNodeWithTag("powerRefresh").assertDoesNotExist()
         assertTrue(asked.isEmpty())
         assertNull(meters.value)
+    }
+
+    @Test fun licensesCanBeReadInTheApp() {
+        vm.cancelLogin(preview = true)
+        ui.waitForIdle()
+        tab(4)
+        click("pageLICENSES")
+        click("licenseGPL")
+        ui.onNodeWithText("GNU GENERAL PUBLIC LICENSE Version 3, 29 June 2007").assertExists()
+        ui.onNodeWithTag("licenseText").performScrollToNode(hasText("15. Disclaimer of Warranty.", substring = true))
+        ui.onNodeWithTag("back").performClick()
+        click("licensejsoup")
+        ui.onNodeWithText("Copyright (c) 2009-2025 Jonathan Hedley <https://jsoup.org/>").assertExists()
+        ui.onNodeWithTag("back").performClick()
+        ui.onNodeWithText("使用的开源组件").assertExists()
     }
 }

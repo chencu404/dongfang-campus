@@ -75,6 +75,10 @@ password=密钥库与密钥共用的密码
 - 字段取自网站的公开脚本，没有官方说明。解析允许数字以文字给出，也允许缺少部分字段。
 - 只用自己的房间测试，不要遍历房间编号。
 
+### 许可证
+
+代码使用 GPL-3.0，图片另行说明，见[授权说明](../NOTICE.md)。新增依赖前先确认许可证与 GPL-3.0 兼容，并同时更新 `NOTICE.md` 和 `ui/LicensePage.kt`，否则 `LicenseTest` 会失败。根目录的 `LICENSE` 与 `res/raw/license_gpl.txt` 必须一致。
+
 ### 检查更新
 
 `tools/Update.kt` 读取 GitHub 的 `releases/latest` 公开接口，不带 Cookie、账号或应用版本。自动检查每天最多一次，失败后至少隔一小时，不提示错误。应用只打开浏览器下载，不申请安装权限，覆盖安装时由系统核对签名。

@@ -88,6 +88,8 @@ internal fun MineTab(scene: Scene, nav: Nav, review: (Pending) -> Unit, showChan
                 ListRow("登录帮助", icon = Glyphs.Help, onClick = { asking = "help" })
                 Line(52.dp)
                 ListRow("数据与隐私", icon = Glyphs.Shield, onClick = { asking = "privacy" })
+                Line(52.dp)
+                ListRow(Page.LICENSES.title, icon = Page.LICENSES.icon, tag = "page${Page.LICENSES.name}", onClick = { nav.open(Page.LICENSES) })
             }
             if (!sample) Group {
                 ListRow("更换教务账号", icon = Glyphs.Swap, enabled = !account.busy, onClick = { asking = "change" })
