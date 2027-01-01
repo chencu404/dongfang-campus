@@ -66,7 +66,7 @@ internal fun daysText(today: LocalDate, date: LocalDate) = when (val days = date
 }
 
 /** Short daily summary, most useful first. Empty when there is nothing worth saying. */
-internal fun briefing(now: LocalDateTime, plans: List<Plan>, exams: List<Sitting>, tasks: List<Task>): List<String> {
+internal fun briefing(now: LocalDateTime, plans: List<Plan>, exams: List<Sitting>, tasks: List<Task>, warning: String? = null): List<String> {
     val today = now.toLocalDate()
     val classes = plans.filterIsInstance<Lesson>()
     val due = tasks.filter { !it.done && it.dueDate == today }
@@ -78,7 +78,8 @@ internal fun briefing(now: LocalDateTime, plans: List<Plan>, exams: List<Sitting
             "${it.title}考试${daysText(today, it.date).let { d -> if (d.startsWith("还")) "$d" else "就在$d" }}"
         },
         if (due.isEmpty()) null else "今天截止：${due.take(2).joinToString("、") { it.title }}${if (due.size > 2) " 等 ${due.size} 项" else ""}",
-        if (late == 0) null else "有 $late 项待办已逾期"
+        if (late == 0) null else "有 $late 项待办已逾期",
+        warning
     )
 }
 

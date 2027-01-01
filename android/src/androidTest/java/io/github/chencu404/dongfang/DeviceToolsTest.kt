@@ -115,4 +115,11 @@ class DeviceToolsTest {
         assertFalse(file.name.contains("/"))
         file.delete()
     }
+
+    @Test fun onlyTheElectricitySiteMayBeReadWithoutEncryption() {
+        val policy = android.security.NetworkSecurityPolicy.getInstance()
+        assertTrue(policy.isCleartextTrafficPermitted("dfxydk.hrbydzn.cn"))
+        for (host in listOf("jw.hljeu.edu.cn", "hrbydzn.cn", "a.dfxydk.hrbydzn.cn", "api.github.com", "jf.dfxy.net"))
+            assertFalse(host, policy.isCleartextTrafficPermitted(host))
+    }
 }

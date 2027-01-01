@@ -6,6 +6,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -61,6 +62,11 @@ internal fun MineTab(scene: Scene, nav: Nav, review: (Pending) -> Unit, showChan
                     for (line in tools.chunked(4)) Row {
                         for (page in line) Deed(page.icon, page.title, Modifier.weight(1f), "page${page.name}") { nav.open(page) }
                         repeat(4 - line.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                    Line(8.dp)
+                    Box(Modifier.padding(top = 4.dp).clip(ButtonShape)) {
+                        ListRow(Page.POWER.title, icon = Page.POWER.icon, tag = "page${Page.POWER.name}", onClick = { nav.open(Page.POWER) },
+                            value = if (scene.power.room == null) "选择宿舍" else scene.power.meter?.left?.let { "剩 ${amount(it)} 度" }.orEmpty())
                     }
                 }
             }
@@ -147,6 +153,7 @@ private fun PrivacySheet(close: () -> Unit) = Sheet("数据与隐私", close) {
     IconLine(Glyphs.Sync, "密码默认不保存", "打开“保持登录”后，密码会加密存放在本机，只用于登录过期时重新登录。关闭开关、退出或更换账号时删除，不会进入备份。")
     IconLine(Glyphs.Lock, "记录加密存放在本机", "包括登录会话、课表、成绩、考试和个人内容。待办附件和背景图片放在应用私有目录，未另行加密。")
     IconLine(Glyphs.Place, "不读取手机定位", "天气默认关闭，开启后只向 Open-Meteo 发送学校所在区域的固定坐标。")
+    IconLine(Glyphs.Bolt, "用电查询只发送房间编号", "选择宿舍后才会访问学校的用电查询网站。该网站不支持加密连接，请求不含学号和登录信息。所选宿舍和用电记录加密存放在本机，不会进入备份，退出或更换账号时清除。")
     IconLine(Glyphs.Save, "检查更新时访问 GitHub", "每天最多一次，可以在“检查更新”中关闭。请求不含学号、教务数据或设备信息，GitHub 能看到网络地址。")
     IconLine(Glyphs.Leave, "退出后清除", "教务和个人记录会清除，外观设置和背景图片保留。")
 }
@@ -154,7 +161,7 @@ private fun PrivacySheet(close: () -> Unit) = Sheet("数据与隐私", close) {
 @Composable
 internal fun SignOutDialog(close: () -> Unit, confirm: () -> Unit) {
     AlertDialog(close, title = { Text("清除本机记录？") }, text = {
-        Text("本机登录状态、课表、成绩和考试，以及本机所有账号的个人课程、备注、待办和附件都将被清除，无法恢复。需要保留时请先在“备份与清理”中导出。学校教务系统内的数据不受影响。")
+        Text("本机登录状态、课表、成绩和考试，以及本机所有账号的个人课程、备注、待办、附件和宿舍用电记录都将被清除，无法恢复。需要保留时请先在“备份与清理”中导出。学校教务系统内的数据不受影响。")
     }, dismissButton = { TextButton(close) { Text("取消") } },
         confirmButton = { TextButton(confirm) { Text("确认清除", color = colors.error) } })
 }
@@ -162,7 +169,7 @@ internal fun SignOutDialog(close: () -> Unit, confirm: () -> Unit) {
 @Composable
 private fun SwitchDialog(close: () -> Unit, confirm: () -> Unit) {
     AlertDialog(close, title = { Text("更换教务账号？") }, text = {
-        Text("当前账号的登录状态、课表、成绩、考试和其他学期存档会从本机清除，需要时可重新同步。\n\n" +
+        Text("当前账号的登录状态、课表、成绩、考试、其他学期存档和宿舍用电记录会从本机清除，需要时可重新同步。\n\n" +
             "个人课程、备注、调课和待办会加密留在本机，新账号看不到，用原账号重新登录后恢复。")
     }, dismissButton = { TextButton(close) { Text("取消") } },
         confirmButton = { TextButton(confirm) { Text("退出并更换") } })

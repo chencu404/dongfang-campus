@@ -225,7 +225,9 @@ private fun ModuleView(module: Module, scene: Scene, table: Timetable, span: Int
             key(table.term, weeks.first) { WeekStrip(scene, table, weeks, date, choose) }
         }
         Module.BRIEF -> {
-            val lines = remember(plans, tasks, scene.exams, today) { briefing(scene.now, plans, scene.exams, tasks) }
+            val lines = remember(plans, tasks, scene.exams, scene.power, today) {
+                briefing(scene.now, plans, scene.exams, tasks, scene.power.warning(System.currentTimeMillis()))
+            }
             if (lines.isNotEmpty()) Panel {
                 Heading("每日简报")
                 for (line in lines) Text(line, Modifier.padding(top = 4.dp), style = type.bodyMedium)
@@ -271,6 +273,7 @@ private fun ModuleView(module: Module, scene: Scene, table: Timetable, span: Int
                 }
             }
         }
+        Module.POWER -> if (scene.power.room != null) PowerCard(scene.power) { nav.open(Page.POWER) }
         Module.WEATHER -> WeatherCard(weather, plans.firstOrNull()?.begin)
         Module.PET -> PetCard(plans.highlight(today, scene.now), tasks.count { it.overdue(today) }, scene.settings.motion)
     }

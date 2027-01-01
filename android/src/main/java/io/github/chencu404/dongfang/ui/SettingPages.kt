@@ -288,6 +288,8 @@ internal fun DataPage(scene: Scene, nav: Nav) {
             Item("未使用的附件", size(orphans), orphans.isNotEmpty()) { orphans.forEach { it.delete() }; version++ }
             val weather by vm.weather.state.collectAsState()
             Item("天气", weather?.let { "更新于 ${stamp(it.at)}" } ?: "无记录", weather != null) { vm.weather.clear() }
+            if (!scene.sample) Item("宿舍用电", if (scene.power.room == null) "无记录" else "所选宿舍和用电记录，清理后需要重新选择",
+                scene.power.room != null, vm::clearPower)
         }
     }
     incoming?.let { backup ->

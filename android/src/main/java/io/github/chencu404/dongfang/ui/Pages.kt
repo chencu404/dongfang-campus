@@ -24,6 +24,7 @@ internal enum class Page(val title: String, val icon: ImageVector, val inSample:
     EXPORT("导出与壁纸", Glyphs.Image),
     FRIENDS("好友课表", Glyphs.Friends),
     ROOMS("空教室", Glyphs.Door, false),
+    POWER("宿舍用电", Glyphs.Bolt),
     STYLE("外观与首页", Glyphs.Palette),
     PERIODS("作息与周表", Glyphs.Clock),
     WIDGETS("桌面组件", Glyphs.Widgets),
@@ -43,6 +44,7 @@ internal fun PageHost(page: Page, scene: Scene, nav: Nav) {
         Page.DATA -> DataPage(scene, nav)
         Page.DIAGNOSTICS -> DiagnosticsPage(scene, nav)
         Page.TERMS -> TermsPage(scene, nav)
+        Page.POWER -> PowerPage(scene, nav)
         else -> if (table == null) Frame(page.title, nav.back) { NoTable(scene, scene.vm::sync) } else when (page) {
             Page.ADJUST -> AdjustPage(scene, table, nav)
             Page.CALENDAR -> CalendarPage(scene, table, nav)

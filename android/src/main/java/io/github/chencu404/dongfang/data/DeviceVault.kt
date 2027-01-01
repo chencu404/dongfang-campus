@@ -1,6 +1,7 @@
 package io.github.chencu404.dongfang.data
 
 import android.content.Context
+import io.github.chencu404.dongfang.model.Power
 import kotlinx.serialization.Serializable
 
 /** A single atomic encrypted snapshot. No password, captcha, request or response body is serialized. */
@@ -19,6 +20,9 @@ internal class SavedLogin(val student: String, val password: String) {
 
 internal fun deviceLogin(context: Context, namespace: String = "login"): Store<SavedLogin> =
     SecureStore(context, namespace, SavedLogin.serializer())
+
+internal fun devicePower(context: Context, namespace: String = "power"): Store<Power> =
+    SecureStore(context, namespace, Power.serializer())
 
 internal object NoLogin : Store<SavedLogin> {
     override fun read(): SavedLogin? = null

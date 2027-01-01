@@ -41,7 +41,8 @@ internal fun stamp(time: Long): String = when (time) {
 /** Everything a page may need, taken from one consistent moment. */
 internal data class Scene(
     val vm: CampusViewModel, val account: AccountView, val table: Timetable?, val exams: List<Sitting>,
-    val personal: Personal, val settings: Settings, val sample: Boolean, val now: LocalDateTime
+    val personal: Personal, val settings: Settings, val sample: Boolean, val now: LocalDateTime,
+    val power: Power = Power()
 ) {
     val today: LocalDate get() = now.toLocalDate()
 }
@@ -65,6 +66,8 @@ internal fun Dashboard(vm: CampusViewModel, account: AccountView, snack: Snackba
     val update by vm.updates.state.collectAsStateWithLifecycle()
     var updating by rememberSaveable { mutableStateOf(false) }
     val weather by vm.weather.state.collectAsStateWithLifecycle()
+    val meter by vm.power.state.collectAsStateWithLifecycle()
+    val power = if (sample) remember(today) { examplePower(today, System.currentTimeMillis()) } else meter
     val table = if (sample) remember(today) { example(today) } else account.table
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val pages = rememberSaveable(saver = listSaver({ list -> list.map { it.name } }, { names ->
@@ -88,7 +91,7 @@ internal fun Dashboard(vm: CampusViewModel, account: AccountView, snack: Snackba
     val examDays = remember(exams) { exams.map { it.date } }
     val extraDays = remember(examDays, personal) { examDays + personal.days() }
     val span = remember(table, extraDays) { table?.span(extraDays) ?: 1..1 }
-    val scene = Scene(vm, account, table, exams, personal, settings, sample, now)
+    val scene = Scene(vm, account, table, exams, personal, settings, sample, now, power)
     var date by remember(today, table?.term) { mutableStateOf(today) }
     // Until a week is picked by hand, follow the data: exams usually arrive just after the timetable.
     var chosenWeek by remember(today, table?.term) { mutableStateOf<Int?>(null) }

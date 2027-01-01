@@ -10,7 +10,7 @@ import kotlinx.serialization.Serializable
 @Serializable
 internal enum class Module(val title: String) {
     HERO("当前课程"), CALENDAR("日期选择"), BRIEF("每日简报"), AGENDA("当天安排"),
-    TOMORROW("明日概览"), TASKS("近期待办"), COUNTDOWN("倒计时"), WEATHER("天气"), PET("雪团")
+    TOMORROW("明日概览"), TASKS("近期待办"), COUNTDOWN("倒计时"), POWER("宿舍用电"), WEATHER("天气"), PET("雪团")
 }
 
 @Serializable

@@ -16,6 +16,7 @@ import io.github.chencu404.dongfang.data.*
 import io.github.chencu404.dongfang.model.*
 import io.github.chencu404.dongfang.portal.*
 import io.github.chencu404.dongfang.tools.Backup
+import io.github.chencu404.dongfang.tools.PowerSource
 import io.github.chencu404.dongfang.tools.UpdateSource
 import io.github.chencu404.dongfang.tools.WeatherSource
 import io.github.chencu404.dongfang.ui.DongfangTheme
@@ -112,13 +113,36 @@ class NativeFlowTest {
             .body(body.toResponseBody()).build()
     }.build())
 
+    private val meters = object : Store<Power> {
+        @Volatile var value: Power? = null
+        override fun read() = value
+        override fun write(value: Power) { this.value = value }
+        override fun clear() { value = null }
+    }
+    private val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
+    /** Invented answers of the electricity site. Nothing leaves the device. */
+    @Volatile private var left: String? = "8.5"
+    private val power = PowerSource(meters, client = OkHttpClient.Builder().addInterceptor { chain ->
+        val url = chain.request().url
+        asked += url.encodedPath.substringAfterLast('/') + (url.queryParameter("rId")?.let { ":$it" } ?: "")
+        val amount = left ?: throw IOException("offline test")
+        val body = when (url.pathSegments.last()) {
+            "campus.htm" -> """{"data":{"regions":[{"buildings":[{"buildingName":"示例二公寓","rooms":[{"roomName":"2-305","rId":7},{"roomName":"2-306","rId":8}]},
+                {"buildingName":"示例一公寓","rooms":[{"roomName":"1-1001","rId":9}]}]}]}}"""
+            "dormInf.htm" -> """{"status":"正常","currAmt":{"history":{"monthAmt":90},"monthAmt":5,"totalAmt":900,"surplusMny":4.4,"lastSurplusAmt":$amount}}"""
+            "history.htm" -> """{"data":[{"balanceMonth":"2026-11","monthAmt":80.5},{"balanceMonth":"2026-12","monthAmt":90}]}"""
+            else -> """{"data":[{"payTime":"2026-12-20 10:00:00","money":50,"payMode":"线上"}]}"""
+        }
+        Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK").body(body.toResponseBody()).build()
+    }.build())
+
     @After fun restoreSchoolTimes() { Periods.custom = null }
 
     @Before fun open() {
         runBlocking { repo.initialize() }
         vm = CampusViewModel(ApplicationProvider.getApplicationContext<Application>(), repo,
             PersonalRepository(stores), SettingsRepository({ preferences }, { preferences = it }),
-            WeatherSource({ null }, {}), updates)
+            WeatherSource({ null }, {}), updates, power)
         ui.setContent {
             val settings by vm.settings.collectAsState()
             DongfangTheme(settings) { CampusRoot(vm) }
@@ -678,5 +702,53 @@ class NativeFlowTest {
         until { repo.state.value.report(ReportKind.GRADES)?.issue == null && !repo.state.value.busy }
         ui.onNodeWithText("92").assertExists()
         assertEquals(1, source.signIns)
+    }
+
+    @Test fun dormPowerIsReadOnlyAfterChoosingARoomAndLeavesWithTheAccount() {
+        signIn()
+        ui.onNodeWithTag("powerCard").assertDoesNotExist()
+        vm.refreshPower(force = true)
+        ui.waitForIdle()
+        assertTrue(asked.isEmpty())
+        tab(4)
+        click("pagePOWER")
+        press("选择宿舍")
+        until { ui.onAllNodesWithText("示例二公寓").fetchSemanticsNodes().isNotEmpty() }
+        press("示例二公寓")
+        press("3 层")
+        press("2-306")
+        until { power.state.value.months.isNotEmpty() && !vm.readingPower }
+        ui.onNodeWithTag("powerLeft").assertTextEquals("8.5")
+        ui.onNodeWithTag("powerMonth").assertTextEquals("2026年12月 90 度")
+        ui.onNodeWithContentDescription("2026年11月 80.5 度").performScrollTo().performClick()
+        ui.onNodeWithTag("powerMonth").assertTextEquals("2026年11月 80.5 度")
+        ui.onNodeWithText("50 元").assertExists()
+        assertEquals(listOf("campus.htm", "dormInf.htm:8", "history.htm:8", "payList.htm:8"), asked.toList())
+        tab(0)
+        ui.onNodeWithText("宿舍电量只剩 8.5 度，记得充值").assertExists()
+        click("powerCard")
+        press("关闭")
+        until { power.state.value.alarm == 0 }
+        left = null
+        ui.onNodeWithTag("powerRefresh").performClick()
+        until { power.state.value.failed && !vm.readingPower }
+        ui.onNodeWithText("暂时连不上用电查询网站，显示上次记录。").assertExists()
+        ui.onNodeWithTag("powerLeft").assertTextEquals("8.5")
+        tab(0)
+        ui.onNodeWithText("宿舍电量只剩 8.5 度，记得充值").assertDoesNotExist()
+        vm.logout(keepEdits = true)
+        until { repo.state.value.table == null }
+        until { meters.value == null && power.state.value.room == null }
+    }
+
+    @Test fun dormPowerInTheSampleIsInventedAndOffline() {
+        vm.cancelLogin(preview = true)
+        ui.waitForIdle()
+        click("powerCard")
+        ui.onNodeWithTag("powerLeft").assertTextEquals("46.8")
+        ui.onNodeWithTag("dormChange").assertDoesNotExist()
+        ui.onNodeWithTag("powerRefresh").assertDoesNotExist()
+        assertTrue(asked.isEmpty())
+        assertNull(meters.value)
     }
 }

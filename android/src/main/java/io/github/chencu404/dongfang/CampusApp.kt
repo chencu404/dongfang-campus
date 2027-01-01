@@ -16,9 +16,11 @@ import io.github.chencu404.dongfang.data.DeviceVault
 import io.github.chencu404.dongfang.data.PersonalRepository
 import io.github.chencu404.dongfang.data.SettingsRepository
 import io.github.chencu404.dongfang.data.deviceLogin
+import io.github.chencu404.dongfang.data.devicePower
 import io.github.chencu404.dongfang.model.CampusException
 import io.github.chencu404.dongfang.model.Problem
 import io.github.chencu404.dongfang.portal.SchoolPortal
+import io.github.chencu404.dongfang.tools.PowerSource
 import io.github.chencu404.dongfang.tools.UpdateSource
 import io.github.chencu404.dongfang.tools.WeatherSource
 import io.github.chencu404.dongfang.widget.Widgets
@@ -48,6 +50,7 @@ class CampusApp : Application() {
         val prefs = getSharedPreferences("updates", Context.MODE_PRIVATE)
         UpdateSource({ prefs.getString("json", null) }, { prefs.edit().putString("json", it).apply() }, BuildConfig.VERSION_NAME)
     }
+    internal val power by lazy { PowerSource(devicePower(this)) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override fun onCreate() {
@@ -84,7 +87,10 @@ internal suspend fun observePeriodicSync(state: Flow<AccountView>, work: WorkMan
 
 class TimetableWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        val repo = (applicationContext as CampusApp).repository
+        val app = applicationContext as CampusApp
+        val repo = app.repository
+        // Does nothing before a room was chosen. A failure waits for the next time.
+        app.power.refresh()
         return try {
             repo.initialize()
             // An expired session is renewed at most once, and only with a password the student chose to keep.

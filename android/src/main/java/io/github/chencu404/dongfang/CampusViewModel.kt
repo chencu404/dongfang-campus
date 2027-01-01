@@ -2,6 +2,7 @@ package io.github.chencu404.dongfang
 
 import android.app.Application
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -9,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import io.github.chencu404.dongfang.data.CampusRepository
 import io.github.chencu404.dongfang.data.PersonalRepository
 import io.github.chencu404.dongfang.data.SettingsRepository
+import io.github.chencu404.dongfang.model.Dorm
 import io.github.chencu404.dongfang.model.Pending
 import io.github.chencu404.dongfang.model.Personal
 import io.github.chencu404.dongfang.model.Problem
@@ -24,6 +26,7 @@ import io.github.chencu404.dongfang.model.undo
 import io.github.chencu404.dongfang.tools.Backup
 import io.github.chencu404.dongfang.tools.BackupCode
 import io.github.chencu404.dongfang.tools.Files
+import io.github.chencu404.dongfang.tools.PowerSource
 import io.github.chencu404.dongfang.tools.UpdateSource
 import io.github.chencu404.dongfang.tools.WeatherSource
 import java.time.LocalDate
@@ -43,10 +46,10 @@ internal class Message(val text: String, val undo: (() -> Unit)? = null, val set
 internal class CampusViewModel(
     application: Application, private val repo: CampusRepository,
     private val mine: PersonalRepository, private val preferences: SettingsRepository, val weather: WeatherSource,
-    val updates: UpdateSource
+    val updates: UpdateSource, val power: PowerSource
 ) : AndroidViewModel(application) {
     constructor(application: Application) : this(application, (application as CampusApp).repository,
-        application.personal, application.settings, application.weather, application.updates)
+        application.personal, application.settings, application.weather, application.updates, application.power)
 
     val account = repo.state
     val settings = preferences.state
@@ -144,6 +147,46 @@ internal class CampusViewModel(
         }
     }
 
+    /** All rooms, read when one is to be chosen and not kept. */
+    var dorms by mutableStateOf<Map<String, List<Dorm>>?>(null)
+        private set
+    var dormsFailed by mutableStateOf(false)
+        private set
+    private var loadingDorms = false
+    private var powerReads by mutableIntStateOf(0)
+    val readingPower get() = powerReads > 0
+
+    fun loadDorms() {
+        if (dorms != null || loadingDorms) return
+        loadingDorms = true
+        dormsFailed = false
+        viewModelScope.launch {
+            try {
+                dorms = power.directory()
+                dormsFailed = dorms == null
+            } finally { loadingDorms = false }
+        }
+    }
+
+    fun refreshPower(force: Boolean = false, details: Boolean = false) {
+        if (sample) return
+        powerReads++
+        viewModelScope.launch {
+            try {
+                if (!power.refresh(force, details) && force) say("暂时无法读取用电数据")
+            } finally { powerReads-- }
+        }
+    }
+
+    fun chooseDorm(room: Dorm) = action { power.choose(room) }
+
+    fun powerAlarm(value: Int) = action { power.alarm(value) }
+
+    fun clearPower() = action {
+        power.clear()
+        say("已移除宿舍和用电记录")
+    }
+
     var checkingUpdate by mutableStateOf(false)
         private set
     private var updateAsked = false
@@ -170,6 +213,7 @@ internal class CampusViewModel(
 
     fun resume() {
         checkUpdate(force = false)
+        refreshPower()
         viewModelScope.launch {
             try {
                 repo.initialize()
@@ -317,6 +361,7 @@ internal class CampusViewModel(
     /** [keepEdits] is used to switch accounts: the encrypted edits return when the same student signs in again. */
     fun logout(keepEdits: Boolean = false) = action {
         repo.logout()
+        power.clear()
         if (keepEdits) mine.open(null) else mine.clearAll()
         Files.clearShared(getApplication())
         rooms = null
