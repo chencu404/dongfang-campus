@@ -15,6 +15,7 @@ enum class Problem(val message: String) {
     CAPTCHA("请输入学校显示的验证码。"),
     SECOND_FACTOR("本次登录需要额外验证或信息确认，请在学校教务系统完成后再试。"),
     ACCOUNT_LOCKED("学校暂时限制了登录，请稍后再试，或联系教务处。"),
+    SAVED_LOGIN("保存的密码未通过教务验证，已从本机删除。请重新输入密码登录。"),
     EXPIRED("教务登录已过期，请重新登录后继续同步。"),
     ACCOUNT("教务数据与当前学号不一致，已停止同步。"),
     AUTH_FORMAT("学校登录流程已变化，未提交密码。请使用学校教务入口核实。"),
@@ -33,6 +34,10 @@ enum class Problem(val message: String) {
     UNKNOWN("暂时无法完成操作，请稍后重试。");
 
     val invalidatesSession get() = this == EXPIRED || this == ACCOUNT || this == SECOND_FACTOR
+
+    /** Signing in again by itself could not help here, or could get the account locked. */
+    val needsPerson get() = this == CAPTCHA || this == SECOND_FACTOR || this == ACCOUNT_LOCKED ||
+        this == AUTH_FORMAT || this == ACCOUNT || this == LOGIN || this == SAVED_LOGIN
 }
 
 class CampusException(val problem: Problem) : Exception(problem.name)

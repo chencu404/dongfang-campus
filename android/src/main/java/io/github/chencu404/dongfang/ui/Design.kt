@@ -1,9 +1,15 @@
 package io.github.chencu404.dongfang.ui
 
+import android.animation.ValueAnimator
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.LocalActivity
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -83,6 +89,14 @@ internal const val DIGITS = "tnum"
 internal val LocalDark = staticCompositionLocalOf { false }
 internal val LocalMotion = staticCompositionLocalOf { true }
 
+/** Quick at first, then a long soft stop. */
+internal val Arriving = CubicBezierEasing(.05f, .7f, .1f, 1f)
+
+/** How things settle after a tap, or at once where animations are switched off. */
+@Composable
+internal fun <T> settle(): FiniteAnimationSpec<T> =
+    if (LocalMotion.current) spring(dampingRatio = .82f, stiffness = Spring.StiffnessMediumLow) else snap()
+
 /** Set while a dark picture reaches behind the status bar. */
 private val LocalLightIcons = staticCompositionLocalOf<MutableState<Boolean>?> { null }
 
@@ -132,7 +146,7 @@ internal fun DongfangTheme(settings: Settings = Settings(), content: @Composable
             onDispose { }
         }
     }
-    CompositionLocalProvider(LocalDark provides dark, LocalMotion provides settings.motion, LocalLightIcons provides lightIcons) {
+    CompositionLocalProvider(LocalDark provides dark, LocalMotion provides (settings.motion && ValueAnimator.areAnimatorsEnabled()), LocalLightIcons provides lightIcons) {
         MaterialTheme(colorScheme = scheme, typography = scale, content = content)
     }
 }

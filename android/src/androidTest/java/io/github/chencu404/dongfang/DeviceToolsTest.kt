@@ -54,7 +54,12 @@ class DeviceToolsTest {
             val image = Render.week(table, 6, exams, Personal(), ImageOptions(dark = dark, weekend = weekend, teacher = true), 540, 780)
             assertTrue((0 until 540 step 9).map { image.getPixel(it, 200) }.distinct().size > 2)
         }
-        assertEquals(1600, Render.wallpaper(table, 6, exams, Personal(), ImageOptions(), 720, 1600).height)
+        for (dark in listOf(false, true)) {
+            val wallpaper = Render.wallpaper(context.resources, table, 6, exams, Personal(), ImageOptions(dark = dark), 720, 1600)
+            assertEquals(1600, wallpaper.height)
+            // The campus stands below the table, in many more colours than sky and snow have.
+            assertTrue((0 until 720 step 3).map { wallpaper.getPixel(it, 1510) }.distinct().size > 60)
+        }
         Render.review(table, table.stats(Personal(), today.atTime(12, 0)), 3, false, ImageOptions())
     }
 

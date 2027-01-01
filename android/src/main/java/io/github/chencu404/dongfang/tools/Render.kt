@@ -1,6 +1,7 @@
 package io.github.chencu404.dongfang.tools
 
 import android.annotation.SuppressLint
+import android.content.res.Resources
 import android.graphics.*
 import android.text.Layout
 import android.text.StaticLayout
@@ -62,12 +63,12 @@ internal object Render {
     }
 
     /** Leaves room for the lock screen clock above and shortcuts below. */
-    fun wallpaper(table: Timetable, week: Int, exams: List<Sitting>, personal: Personal, options: ImageOptions,
+    fun wallpaper(resources: Resources, table: Timetable, week: Int, exams: List<Sitting>, personal: Personal, options: ImageOptions,
                   width: Int, height: Int): Bitmap {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        paintCampus(canvas, width, height, height * .12f, options.dark)
-        drawWeek(canvas, RectF(width * .04f, height * .3f, width * .96f, height * .88f), table, week, exams, personal, options)
+        paintCampus(canvas, resources, width, height, height * .15f, options.dark)
+        drawWeek(canvas, RectF(width * .04f, height * .27f, width * .96f, height * .85f), table, week, exams, personal, options)
         return bitmap
     }
 

@@ -2,6 +2,7 @@ package io.github.chencu404.dongfang.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -12,6 +13,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,6 +62,8 @@ internal fun Dashboard(vm: CampusViewModel, account: AccountView, snack: Snackba
     val today = now.toLocalDate()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val personal by vm.personal.collectAsStateWithLifecycle()
+    val update by vm.updates.state.collectAsStateWithLifecycle()
+    var updating by rememberSaveable { mutableStateOf(false) }
     val weather by vm.weather.state.collectAsStateWithLifecycle()
     val table = if (sample) remember(today) { example(today) } else account.table
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -138,11 +142,16 @@ internal fun Dashboard(vm: CampusViewModel, account: AccountView, snack: Snackba
     @Composable
     fun Banner(kind: ReportKind?) {
         when {
-            sample -> Notice(if (kind == null) "示例课表，仅供体验" else "示例数据，仅供体验", action = "去登录", onClick = vm::showLogin)
+            sample -> Notice(if (kind == null) "示例课表，仅供体验" else "示例数据，仅供体验", action = "去登录") { vm.showLogin() }
             account.busy -> Unit
-            !account.connected -> Notice(account.issue?.message ?: "登录已过期，正在显示本机记录。", true, "重新登录", vm::showLogin)
+            !account.connected -> Notice(when (val issue = account.issue) {
+                null -> "登录已过期，正在显示本机记录。"
+                Problem.CAPTCHA -> "教务要求填写验证码，请继续登录。"
+                else -> issue.message
+            }, true, "重新登录") { vm.showLogin() }
             account.issue != null && (kind == null || current == null) -> Notice(account.issue.message, true, "重试", vm::sync)
         }
+        if (kind == null && tab == 0) update.news?.let { Notice("新版本 ${it.version} 可以下载了。", action = "查看") { updating = true } }
         if (sample || kind != null || table == null) return
         val pending = account.pending
         val unseen = account.changes.filter { !it.seen }
@@ -155,6 +164,7 @@ internal fun Dashboard(vm: CampusViewModel, account: AccountView, snack: Snackba
     }
 
     val side = sideTabs()
+    val motion = LocalMotion.current
     @Composable
     fun Home() = TabFrame(tabs, tab, side, { index ->
         if (index != tab) showTab(index) else {
@@ -163,7 +173,10 @@ internal fun Dashboard(vm: CampusViewModel, account: AccountView, snack: Snackba
             again.tryEmit(Unit)
         }
     }) {
-        holder.SaveableStateProvider("tab$tab") {
+        val last = remember { intArrayOf(tab) }
+        val shown = remember(tab) { Animatable(if (motion && last[0] != tab) .45f else 1f).also { last[0] = tab } }
+        LaunchedEffect(shown) { shown.animateTo(1f, tween(200)) }
+        Box(Modifier.graphicsLayer { alpha = shown.value }) { holder.SaveableStateProvider("tab$tab") {
             val stale = !sample && examReport?.issue != null
             when (tab) {
                 0 -> TodayTab(scene, span, date, { date = it }, nav, ::inspect, { chosenWeek = table?.term?.week(it); tab = 1 },
@@ -185,17 +198,20 @@ internal fun Dashboard(vm: CampusViewModel, account: AccountView, snack: Snackba
                         }, { request(kind, term, true) }, again) { Banner(kind) }
                     }
                 }
-                else -> MineTab(scene, nav, { review = it }, { openLogs(account.changes) }, { calendar = true }, again)
+                else -> MineTab(scene, nav, { review = it }, { openLogs(account.changes) }, { calendar = true }, again, update) {
+                    vm.checkUpdate(force = true)
+                    updating = true
+                }
             }
-        }
+        } }
     }
 
     Box(Modifier.fillMaxSize()) {
         AnimatedContent(Route(pages.size, pages.lastOrNull()), Modifier.fillMaxSize(), transitionSpec = {
             val forward = targetState.depth > initialState.depth
-            if (!settings.motion) ContentTransform(EnterTransition.None, ExitTransition.None, targetState.depth.toFloat(), null)
-            else ContentTransform(slideInHorizontally(tween(260)) { if (forward) it else -it / 4 },
-                slideOutHorizontally(tween(260)) { if (forward) -it / 4 else it }, targetState.depth.toFloat(), null)
+            if (!motion) ContentTransform(EnterTransition.None, ExitTransition.None, targetState.depth.toFloat(), null)
+            else ContentTransform(slideInHorizontally(tween(340, easing = Arriving)) { if (forward) it else -it / 4 },
+                slideOutHorizontally(tween(340, easing = Arriving)) { if (forward) -it / 4 else it }, targetState.depth.toFloat(), null)
         }, label = "page") { route ->
             // Courses read their times from the active period plan, so a new plan redraws the content.
             // The page that edits the plan keeps its own state.
@@ -218,6 +234,7 @@ internal fun Dashboard(vm: CampusViewModel, account: AccountView, snack: Snackba
     }
     if (selectedExams.isNotEmpty()) ExamSheet(selectedExams, secure = !sample) { selectedExams = emptyList() }
     EditHost(editing, scene) { editing = null }
+    if (updating) UpdateSheet(vm, settings.updates) { updating = false }
     val reviewing = review
     if (reviewing != null && table != null) ReviewSheet(table, reviewing, !account.busy, { review = null }) {
         vm.decide(reviewing, it)

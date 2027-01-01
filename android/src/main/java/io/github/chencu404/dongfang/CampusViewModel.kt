@@ -24,6 +24,7 @@ import io.github.chencu404.dongfang.model.undo
 import io.github.chencu404.dongfang.tools.Backup
 import io.github.chencu404.dongfang.tools.BackupCode
 import io.github.chencu404.dongfang.tools.Files
+import io.github.chencu404.dongfang.tools.UpdateSource
 import io.github.chencu404.dongfang.tools.WeatherSource
 import java.time.LocalDate
 import kotlinx.coroutines.channels.Channel
@@ -41,10 +42,11 @@ internal class Message(val text: String, val undo: (() -> Unit)? = null, val set
 
 internal class CampusViewModel(
     application: Application, private val repo: CampusRepository,
-    private val mine: PersonalRepository, private val preferences: SettingsRepository, val weather: WeatherSource
+    private val mine: PersonalRepository, private val preferences: SettingsRepository, val weather: WeatherSource,
+    val updates: UpdateSource
 ) : AndroidViewModel(application) {
     constructor(application: Application) : this(application, (application as CampusApp).repository,
-        application.personal, application.settings, application.weather)
+        application.personal, application.settings, application.weather, application.updates)
 
     val account = repo.state
     val settings = preferences.state
@@ -70,6 +72,9 @@ internal class CampusViewModel(
     var loggingIn by mutableStateOf(false)
         private set
     var loginError by mutableStateOf<Problem?>(null)
+        private set
+    /** The sign-in page was opened to turn on staying signed in. */
+    var keepWanted by mutableStateOf(false)
         private set
     var challenge by mutableStateOf<ByteArray?>(null)
         private set
@@ -139,7 +144,32 @@ internal class CampusViewModel(
         }
     }
 
+    var checkingUpdate by mutableStateOf(false)
+        private set
+    private var updateAsked = false
+    var updateFailed by mutableStateOf(false)
+        private set
+
+    /** An automatic check stays silent when GitHub cannot be reached. */
+    fun checkUpdate(force: Boolean) {
+        if (!force && !settings.value.updates) return
+        // Someone may ask while the silent check is still running, and then wants to hear about a failure.
+        updateAsked = updateAsked || force
+        if (checkingUpdate) return
+        updateFailed = false
+        checkingUpdate = true
+        viewModelScope.launch {
+            try {
+                updateFailed = !updates.refresh(force) && updateAsked
+            } finally {
+                updateAsked = false
+                checkingUpdate = false
+            }
+        }
+    }
+
     fun resume() {
+        checkUpdate(force = false)
         viewModelScope.launch {
             try {
                 repo.initialize()
@@ -150,33 +180,49 @@ internal class CampusViewModel(
         }
     }
 
-    fun showLogin() {
+    /** With a saved password this tap is the one attempt. The page then only asks for what the school still wants. */
+    fun showLogin(keep: Boolean = false) {
         loginError = null
+        keepWanted = keep
         loggingIn = true
         sample = false
+        if (!keep && account.value.kept) loginSaved("")
     }
 
     fun cancelLogin(preview: Boolean = false) {
         if (sending || updatingCode) return
         loggingIn = false
         loginError = null
+        keepWanted = false
         challenge = null
         sample = preview
         viewModelScope.launch { repo.abandon() }
     }
 
-    fun login(id: String, password: CharArray, captcha: String, automatic: Boolean) {
+    fun login(id: String, password: CharArray, captcha: String, automatic: Boolean, keep: Boolean = false) {
         if (sending || updatingCode) {
             password.fill('\u0000')
             return
         }
+        submit({ password.fill('\u0000') }) {
+            repo.signIn(id.trim(), password, captcha.trim(), automatic, keep)
+            if (keep && !account.value.kept) say("已登录，但本机无法加密保存密码")
+        }
+    }
+
+    fun loginSaved(captcha: String) {
+        if (!sending && !updatingCode) submit { repo.signInSaved(captcha.trim()) }
+    }
+
+    private fun submit(settled: () -> Unit = {}, block: suspend () -> Unit) {
         sending = true
         loggingIn = true
         loginError = null
         viewModelScope.launch {
             try {
-                repo.signIn(id.trim(), password, captcha.trim(), automatic)
+                block()
                 loggingIn = false
+                keepWanted = false
                 challenge = null
                 if (account.value.pending != null) say("成绩和考试已同步，课表变动请先核对")
                 else if (account.value.issue == null) say(if (account.value.incomplete)
@@ -185,7 +231,7 @@ internal class CampusViewModel(
                 loginError = e.problem()
                 challenge = repo.challenge
             } finally {
-                password.fill('\u0000')
+                settled()
                 sending = false
             }
         }
@@ -246,6 +292,11 @@ internal class CampusViewModel(
     fun automatic(enabled: Boolean) = action {
         repo.setAuto(enabled)
         if (enabled) repo.sync()
+    }
+
+    fun forgetLogin() = action {
+        repo.forgetLogin()
+        say("已删除保存的密码")
     }
 
     fun chooseStart(day: LocalDate) = action {

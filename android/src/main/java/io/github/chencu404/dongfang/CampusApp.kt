@@ -15,9 +15,11 @@ import io.github.chencu404.dongfang.data.DevicePersonalStores
 import io.github.chencu404.dongfang.data.DeviceVault
 import io.github.chencu404.dongfang.data.PersonalRepository
 import io.github.chencu404.dongfang.data.SettingsRepository
+import io.github.chencu404.dongfang.data.deviceLogin
 import io.github.chencu404.dongfang.model.CampusException
 import io.github.chencu404.dongfang.model.Problem
 import io.github.chencu404.dongfang.portal.SchoolPortal
+import io.github.chencu404.dongfang.tools.UpdateSource
 import io.github.chencu404.dongfang.tools.WeatherSource
 import io.github.chencu404.dongfang.widget.Widgets
 import java.util.concurrent.TimeUnit
@@ -35,12 +37,16 @@ import kotlinx.coroutines.launch
 
 @OptIn(FlowPreview::class)
 class CampusApp : Application() {
-    internal val repository by lazy { CampusRepository(DeviceVault(this), SchoolPortal()) }
+    internal val repository by lazy { CampusRepository(DeviceVault(this), SchoolPortal(), saved = deviceLogin(this)) }
     internal val personal by lazy { PersonalRepository(DevicePersonalStores(this)) }
     internal val settings by lazy { SettingsRepository(this) }
     internal val weather by lazy {
         val prefs = getSharedPreferences("weather", Context.MODE_PRIVATE)
         WeatherSource({ prefs.getString("json", null) }, { prefs.edit().putString("json", it).apply() })
+    }
+    internal val updates by lazy {
+        val prefs = getSharedPreferences("updates", Context.MODE_PRIVATE)
+        UpdateSource({ prefs.getString("json", null) }, { prefs.edit().putString("json", it).apply() }, BuildConfig.VERSION_NAME)
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -81,7 +87,8 @@ class TimetableWorker(context: Context, params: WorkerParameters) : CoroutineWor
         val repo = (applicationContext as CampusApp).repository
         return try {
             repo.initialize()
-            // A rejected/expired login is never retried here. Only a human can sign in.
+            // An expired session is renewed at most once, and only with a password the student chose to keep.
+            // A rejected password is deleted at once, so it is never tried again.
             repo.sync(background = true)
             Result.success()
         } catch (e: CampusException) {

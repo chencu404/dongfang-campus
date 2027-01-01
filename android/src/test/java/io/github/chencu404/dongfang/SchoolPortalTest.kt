@@ -94,6 +94,21 @@ class SchoolPortalTest {
         assertNull(portal.challenge)
     }
 
+    @Test fun wrongPasswordIsNamedEvenWhenTheSchoolAlsoWantsACode() = runBlocking {
+        val withCode = page.replace("</form>", "<input name=yzm></form>")
+        for ((tip, expected) in listOf("用户名或密码不正确，请重新输入！" to Problem.LOGIN, "验证码输入错误！" to Problem.CAPTCHA)) {
+            portal.abandon()
+            startForm()
+            server.enqueue(response("false"))
+            server.enqueue(response("<p id=tips>$tip</p>$withCode"))
+            server.enqueue(response(keyJson))
+            server.enqueue(response("sample").addHeader("Content-Type", "image/png"))
+            val error = runCatching { portal.login("student", charArrayOf('a'), "") }.exceptionOrNull()
+            assertEquals(expected, (error as CampusException).problem)
+            assertNotNull(portal.challenge)
+        }
+    }
+
     @Test fun identityConfirmationStopsBeforePassword() = runBlocking {
         startForm()
         server.enqueue(response("true"))

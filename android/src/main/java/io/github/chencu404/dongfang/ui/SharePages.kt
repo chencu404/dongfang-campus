@@ -76,7 +76,7 @@ internal fun ExportPage(scene: Scene, table: Timetable, nav: Nav) {
     val options = ImageOptions(scene.settings.accent, dark, room, teacher, exams, scene.settings.week.weekend)
     val metrics = context.resources.displayMetrics
     val image = rememberImage(table, week, scene.exams, personal, options, wallpaper) {
-        if (wallpaper) Render.wallpaper(table, week, scene.exams, personal, options,
+        if (wallpaper) Render.wallpaper(context.resources, table, week, scene.exams, personal, options,
             metrics.widthPixels.coerceIn(720, 1440), maxOf(metrics.heightPixels, metrics.widthPixels * 2).coerceIn(1280, 3200))
         else Render.week(table, week, scene.exams, personal, options, 1080, 1560)
     }

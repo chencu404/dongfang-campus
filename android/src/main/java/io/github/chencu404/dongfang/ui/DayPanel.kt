@@ -1,6 +1,14 @@
 package io.github.chencu404.dongfang.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
@@ -14,6 +22,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -81,9 +91,10 @@ internal fun TodayTab(
     @Composable
     fun Body() = Column(Modifier.fillMaxSize().verticalScroll(scroll), horizontalAlignment = Alignment.CenterHorizontally) {
         if (scenic) Box(Modifier.fillMaxWidth()) {
-            CampusScene(scene.now, Modifier.matchParentSize(), WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + bar)
+            CampusScene(scene.now, Modifier.matchParentSize(), WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + bar,
+                scrolled = { scroll.value })
             Column(Modifier.align(Alignment.TopCenter).widthIn(max = PageWidth).fillMaxWidth().statusBarsPadding()
-                .padding(top = bar + 6.dp, bottom = 86.dp).padding(horizontal = 10.dp).heightIn(min = 76.dp)) {
+                .padding(top = bar + 6.dp, bottom = if (sideTabs()) 146.dp else 108.dp).padding(horizontal = 10.dp).heightIn(min = 76.dp)) {
                 if (table != null) Column(Modifier.fillMaxWidth(.64f)) {
                     Current(scene, table, plans, inspect, showWeek, Color.White, Color.White.copy(alpha = .9f), Color(0xffffc69a))
                 }
@@ -298,7 +309,16 @@ private fun WeekStrip(scene: Scene, table: Timetable, weeks: IntRange, date: Loc
             Icon(Glyphs.Down, null, Modifier.padding(start = 3.dp).size(15.dp), tint = colors.onSurfaceVariant)
         }
         HorizontalPager(pager, Modifier.fillMaxWidth().padding(top = 4.dp), pageSpacing = 8.dp) { page ->
-            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            // The mark slides to the day that was tapped. While swiping, the next week already shows it on the same weekday.
+            val place = animateFloatAsState(date.dayOfWeek.value - 1f, settle(), label = "day")
+            val seen = animateFloatAsState(if (term.week(date) == weeks.first + page) 1f else .25f, settle(), label = "mark")
+            val mark = colors.primary
+            Row(Modifier.drawBehind {
+                val gap = 3.dp.toPx()
+                val width = (size.width - 6 * gap) / 7
+                drawRoundRect(mark, Offset(place.value * (width + gap), 0f), Size(width, size.height), CornerRadius(14.dp.toPx()),
+                    alpha = seen.value.coerceIn(0f, 1f))
+            }, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 for (i in 1..7) DayCell(scene, table, term.date(weeks.first + page, i), date, Modifier.weight(1f), choose)
             }
         }
@@ -313,8 +333,8 @@ private fun DayCell(scene: Scene, table: Timetable, day: LocalDate, date: LocalD
     val chosen = day == date
     val plans = remember(table, scene.exams, scene.personal, day) { table.agenda(day, scene.exams, scene.personal) }
     val exam = plans.any { it is Sitting }
-    val ink = when { chosen -> colors.onPrimary; day == scene.today -> colors.tertiary; else -> colors.onBackground }
-    Column(modifier.clip(ButtonShape).background(if (chosen) colors.primary else Color.Transparent)
+    val ink by animateColorAsState(when { chosen -> colors.onPrimary; day == scene.today -> colors.tertiary; else -> colors.onBackground }, settle(), label = "ink")
+    Column(modifier.clip(ButtonShape)
         .selectable(chosen, role = Role.Tab) { choose(day) }.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(if (day == scene.today) "今" else weekdayNames[day.dayOfWeek.value - 1].toString(), style = type.labelMedium,
             color = if (chosen || day == scene.today) ink else colors.onSurfaceVariant)
@@ -345,6 +365,7 @@ private fun Agenda(scene: Scene, table: Timetable, items: List<Plan>, date: Loca
             Caption((if (it.source == null) "当天已设为停课" else "当天按 ${dateText(LocalDate.parse(it.source))} 的课表补课") +
                 it.label.let { label -> if (label.isBlank()) "" else "（$label）" }, Modifier.padding(start = 6.dp))
         }
+        DayChange(date, items) { date, items -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (items.isEmpty()) Text(if (table.courses.isEmpty() && scene.exams.isEmpty()) "这个学期暂无课程，请核对教务系统。"
             else "这一天没有安排。", Modifier.padding(start = 6.dp, bottom = 4.dp), style = type.bodyLarge, color = colors.onSurfaceVariant)
         // Between two entries the line says where the day has got to. During an entry its own block fills up instead.
@@ -354,6 +375,7 @@ private fun Agenda(scene: Scene, table: Timetable, items: List<Plan>, date: Loca
             if (index == line && index > 0) NowLine(time, side)
             PlanRow(plan, items.any { it.clashes(plan) }, time.takeIf { date == today }, side, Modifier.testTag("plan$index")) { inspect(plan, date) }
         }
+        } }
         Box(Modifier.padding(start = side + 8.dp).fillMaxWidth().heightIn(min = 48.dp).clip(ButtonShape).clickable(role = Role.Button, onClick = add)
             .testTag("addEntry").dashed(colors.outline.copy(alpha = .7f), 14.dp).padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -362,6 +384,17 @@ private fun Agenda(scene: Scene, table: Timetable, items: List<Plan>, date: Loca
             }
         }
     }
+}
+
+/** The entries of another day come in from the side on which that day lies. */
+@Composable
+private fun DayChange(date: LocalDate, items: List<Plan>, content: @Composable (LocalDate, List<Plan>) -> Unit) {
+    if (!LocalMotion.current) return content(date, items)
+    AnimatedContent(date to items, transitionSpec = {
+        val side = if (targetState.first > initialState.first) 1 else -1
+        ContentTransform(fadeIn(tween(220, 60)) + slideInHorizontally(tween(280, easing = Arriving)) { side * it / 8 }, fadeOut(tween(90)),
+            sizeTransform = SizeTransform(clip = false) { _, _ -> tween(280, easing = Arriving) })
+    }, contentKey = { it.first }, label = "day") { (day, plans) -> content(day, plans) }
 }
 
 @Composable

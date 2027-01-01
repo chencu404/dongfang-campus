@@ -14,7 +14,7 @@ internal fun diagnosticReport(account: AccountView, version: String, android: In
         appendLine("东方课表诊断报告")
         appendLine("应用版本 $version，Android API $android")
         appendLine(account.syncHealth())
-        appendLine("自动同步 ${if (account.periodic) "开启" else "关闭"}，课表更新于 ${at(account.updated)}")
+        appendLine("自动同步 ${if (account.periodic) "开启" else "关闭"}，保持登录 ${if (account.kept) "开启" else "关闭"}，课表更新于 ${at(account.updated)}")
         appendLine("最近同步（北京时间）")
         if (account.log.isEmpty()) appendLine("暂无记录")
         for (event in account.log) {

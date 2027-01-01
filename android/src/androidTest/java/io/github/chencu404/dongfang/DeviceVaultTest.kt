@@ -46,4 +46,21 @@ class DeviceVaultTest {
         assertFalse(file.exists())
         assertNull(vault.read())
     }
+
+    @Test fun savedLoginIsEncryptedApartAndDeletedWithItsKey() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "instrumentation-login"
+        val store = deviceLogin(context, name)
+        val file = File(context.noBackupFilesDir, "$name-v1.bin")
+        try {
+            store.write(SavedLogin("fixture-id-unique", "fixture-password"))
+            val text = file.readBytes().toString(Charsets.UTF_8)
+            assertFalse(text.contains("fixture-id-unique") || text.contains("fixture-password"))
+            assertEquals("fixture-password", deviceLogin(context, name).read()?.password)
+        } finally {
+            store.clear()
+        }
+        assertFalse(file.exists())
+        assertNull(store.read())
+    }
 }

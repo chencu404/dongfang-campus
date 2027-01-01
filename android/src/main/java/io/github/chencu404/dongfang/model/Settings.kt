@@ -43,7 +43,9 @@ internal data class Settings(
     val winter: List<ClassTime> = schoolTimes,
     val summer: List<ClassTime> = schoolTimes,
     val widgets: Map<WidgetKind, WidgetOptions> = emptyMap(),
-    val rooms: Set<String> = emptySet()
+    val rooms: Set<String> = emptySet(),
+    /** Look for a new version of the app once a day. */
+    val updates: Boolean = true
 ) {
     init { require(valid(winter) && valid(summer)) }
     val weather get() = Module.WEATHER !in hidden

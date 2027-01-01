@@ -2,6 +2,7 @@ package io.github.chencu404.dongfang.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
@@ -12,7 +13,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -45,9 +48,11 @@ internal fun Ring(done: Boolean, name: String, important: Boolean = false, chang
     Box(Modifier.size(48.dp).clip(CircleShape).toggleable(done, role = Role.Checkbox, onValueChange = change)
         .semantics { contentDescription = name }, contentAlignment = Alignment.Center) {
         val ink = if (important && !done) colors.error else colors.primary
-        Box(Modifier.size(23.dp).background(if (done) ink else Color.Transparent, CircleShape)
+        val fill = animateFloatAsState(if (done) 1f else 0f, settle(), label = "ring")
+        Box(Modifier.size(23.dp).drawBehind { drawCircle(ink, size.minDimension / 2 * fill.value.coerceIn(0f, 1f)) }
             .border(1.8.dp, if (done || important) ink else colors.outline, CircleShape), contentAlignment = Alignment.Center) {
-            if (done) Icon(Glyphs.Check, null, Modifier.size(15.dp), tint = colors.onPrimary)
+            Icon(Glyphs.Check, null, Modifier.size(15.dp).graphicsLayer { scaleX = fill.value; scaleY = fill.value; alpha = fill.value.coerceIn(0f, 1f) },
+                tint = colors.onPrimary)
         }
     }
 }

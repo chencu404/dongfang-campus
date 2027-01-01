@@ -69,7 +69,7 @@ internal fun StylePage(scene: Scene, nav: Nav) {
         Panel { Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Block("明暗") { Segments(ThemeMode.entries, settings.mode, { it.title }) { vm.configure { s -> s.copy(mode = it) } } }
             Block("主色") { AccentRow(settings.accent) { vm.configure { s -> s.copy(accent = it) } } }
-            SwitchRow("动画效果", settings.motion, "页面切换和雪团的动作") { vm.configure { s -> s.copy(motion = it) } }
+            SwitchRow("动画效果", settings.motion, "飘雪、人物动作和切换过渡") { vm.configure { s -> s.copy(motion = it) } }
         } }
         Group("背景") {
             ListRow(if (settings.background) "更换背景图片" else "选择背景图片", "只保存在本机，会淡化以保证文字清晰。使用后今日页不再显示校园天空。",

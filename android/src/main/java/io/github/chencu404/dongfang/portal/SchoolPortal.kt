@@ -17,6 +17,7 @@ import okhttp3.OkHttpClient
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import java.security.PublicKey
+import java.util.concurrent.CancellationException
 
 const val SCHOOL_LOGIN = "https://jw.hljeu.edu.cn/jwglxt/xtgl/login_slogin.html"
 private const val LOGIN = "xtgl/login_slogin.html"
@@ -119,8 +120,13 @@ internal class SchoolPortal(
             val message = doc.select("#tips, .alert-danger, .has-error, #errorMessage").text()
             if (listOf("锁定", "次数过多", "超过最大", "秒后再").any(message::contains)) reject(Problem.ACCOUNT_LOCKED)
             if (doc.selectFirst("input[name=yhm], #hidMm") != null) {
-                if (message.contains("验证码") || doc.selectFirst("input[name=yzm]") != null) {
-                    prepare(state.wire, doc, message.contains("验证码"))
+                val code = message.contains("验证码")
+                // Once a code is required, a wrong password must still be reported as such.
+                val wrong = message.contains("密码") && !code
+                if (code || doc.selectFirst("input[name=yzm]") != null) try {
+                    prepare(state.wire, doc, code)
+                } catch (e: Exception) {
+                    if (e is CancellationException || !wrong) throw e
                 }
                 reject(Problem.LOGIN)
             }

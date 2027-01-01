@@ -16,10 +16,16 @@ import io.github.chencu404.dongfang.data.*
 import io.github.chencu404.dongfang.model.*
 import io.github.chencu404.dongfang.portal.*
 import io.github.chencu404.dongfang.tools.Backup
+import io.github.chencu404.dongfang.tools.UpdateSource
 import io.github.chencu404.dongfang.tools.WeatherSource
 import io.github.chencu404.dongfang.ui.DongfangTheme
+import java.io.IOException
 import java.time.LocalDate
 import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
 import org.junit.After
 import org.junit.Before
@@ -37,10 +43,18 @@ private class Fixture : CampusPortal, Vault {
     @Volatile var stored: Record? = null
     @Volatile var exams: List<Exam>? = null
     @Volatile var edit: (List<Course>) -> List<Course> = { it }
-    override val challenge: ByteArray? = null
+    override var challenge: ByteArray? = null
+    @Volatile var password = "mock-only"
+    @Volatile var wantsCode = false
     override suspend fun login(student: String, password: CharArray, captcha: String): Session {
+        if (wantsCode && captcha.isBlank()) {
+            challenge = byteArrayOf(0)
+            reject(Problem.CAPTCHA)
+        }
         signIns++
-        if (student != "fixture1234" || !password.contentEquals("mock-only".toCharArray())) reject(Problem.LOGIN)
+        expired = false
+        challenge = null
+        if (student != "fixture1234" || !password.contentEquals(this.password.toCharArray())) reject(Problem.LOGIN)
         return Session(listOf(SessionCookie("TEST", "local-only", "/", Long.MAX_VALUE)))
     }
     override suspend fun download(student: String, session: Session): Download {
@@ -60,7 +74,7 @@ private class Fixture : CampusPortal, Vault {
         return ReportDownload(exampleReport(kind, example(today).term.studyTerm, term, today), session)
     }
     override suspend fun refreshChallenge() {}
-    override fun abandon() {}
+    override fun abandon() { challenge = null }
     override fun write(record: Record) { stored = record }
     override fun read() = stored
     override fun clear() { stored = null }
@@ -80,10 +94,23 @@ private class FixtureStores : PersonalStores {
 class NativeFlowTest {
     @get:Rule val ui = createComposeRule()
     private val source = Fixture()
-    private val repo = CampusRepository(source, source)
+    private val keeper = object : Store<SavedLogin> {
+        @Volatile var value: SavedLogin? = null
+        override fun read() = value
+        override fun write(value: SavedLogin) { this.value = value }
+        override fun clear() { value = null }
+    }
+    private val repo = CampusRepository(source, source, saved = keeper)
     private lateinit var vm: CampusViewModel
     private val stores = FixtureStores()
     private var preferences: String? = null
+    /** What GitHub answers. Without it the request fails before anything leaves the device. */
+    @Volatile private var published: String? = null
+    private val updates = UpdateSource({ null }, {}, "1.1.0", client = OkHttpClient.Builder().addInterceptor { chain ->
+        val body = published ?: throw IOException("offline test")
+        Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+            .body(body.toResponseBody()).build()
+    }.build())
 
     @After fun restoreSchoolTimes() { Periods.custom = null }
 
@@ -91,7 +118,7 @@ class NativeFlowTest {
         runBlocking { repo.initialize() }
         vm = CampusViewModel(ApplicationProvider.getApplicationContext<Application>(), repo,
             PersonalRepository(stores), SettingsRepository({ preferences }, { preferences = it }),
-            WeatherSource({ null }, {}))
+            WeatherSource({ null }, {}), updates)
         ui.setContent {
             val settings by vm.settings.collectAsState()
             DongfangTheme(settings) { CampusRoot(vm) }
@@ -187,7 +214,7 @@ class NativeFlowTest {
         ui.onNodeWithTag("tab4").performClick()
         ui.onNodeWithText("学号 •••• 1234").assertExists()
         clearMessage()
-        ui.onNode(isToggleable()).performScrollTo().performClick()
+        click("accountSync")
         until { !repo.state.value.periodic }
         press("立即同步")
         until { source.reads == 2 && !repo.state.value.busy }
@@ -216,6 +243,86 @@ class NativeFlowTest {
         assertNull(source.stored?.session)
         assertEquals(1, source.signIns)
         assertEquals(2, source.reads)
+    }
+
+    @Test fun stayingSignedInRenewsQuietlyAndAsksOnlyForTheCode() {
+        click("keep")
+        signIn()
+        assertEquals("mock-only", keeper.value?.password)
+        source.expired = true
+        click("refresh")
+        until { source.signIns == 2 && !repo.state.value.busy }
+        ui.onNodeWithText("重新登录").assertDoesNotExist()
+        assertNull(repo.state.value.issue)
+        // The school now wants a code: the page shows neither field again.
+        source.expired = true
+        source.wantsCode = true
+        click("refresh")
+        until { !repo.state.value.connected && !repo.state.value.busy }
+        tab(0)
+        ui.onNodeWithText("教务要求填写验证码，请继续登录。").assertExists()
+        ui.onNodeWithText("重新登录").performClick()
+        until { vm.challenge != null && !vm.sending }
+        ui.onNodeWithTag("password").assertDoesNotExist()
+        ui.onNodeWithTag("captcha").performTextInput("ab12")
+        click("submit")
+        until { repo.state.value.connected && !vm.sending }
+        ui.onNodeWithText("今日安排").assertExists()
+        assertEquals(3, source.signIns)
+    }
+
+    @Test fun changedPasswordIsDeletedAndStayingSignedInCanBeTurnedOnLater() {
+        signIn()
+        assertNull(keeper.value)
+        tab(4)
+        click("accountKeep")
+        ui.onNodeWithTag("keep").assertIsOn()
+        ui.onNodeWithTag("student").performTextInput("fixture1234")
+        ui.onNodeWithTag("password").performTextInput("mock-only")
+        click("submit")
+        until { repo.state.value.kept && !vm.sending }
+        source.password = "changed"
+        source.expired = true
+        tab(4)
+        press("立即同步")
+        until { !repo.state.value.kept && !repo.state.value.busy }
+        assertNull(keeper.value)
+        assertEquals(3, source.signIns)
+        tab(0)
+        ui.onNodeWithText(Problem.SAVED_LOGIN.message).assertExists()
+        ui.onNodeWithText("重新登录").performClick()
+        ui.onNodeWithTag("password").assertExists()
+        ui.onNodeWithTag("keep").assertIsOn()
+        assertEquals(3, source.signIns)
+    }
+
+    @Test fun newVersionIsOfferedOnceAndStaysAvailableInSettings() {
+        signIn()
+        // A silent check that fails says nothing. One that was asked for does.
+        ui.runOnUiThread { vm.checkUpdate(force = false) }
+        until { !vm.checkingUpdate }
+        assertFalse(vm.updateFailed)
+        tab(4)
+        click("checkUpdate")
+        until { vm.updateFailed }
+        ui.onNodeWithText("暂时连不上 GitHub，请换个网络或稍后再试。").assertExists()
+        published = """{"tag_name":"v9.0.0","body":"- 虚构的新功能","assets":[]}"""
+        ui.onNodeWithText("重试").performClick()
+        until { vm.updates.state.value.news != null }
+        close()
+        tab(0)
+        ui.onNodeWithText("新版本 9.0.0 可以下载了。").assertExists()
+        ui.onNodeWithText("查看").performClick()
+        ui.onNodeWithText("虚构的新功能").assertExists()
+        ui.onNodeWithTag("download").assertExists()
+        ui.onNodeWithTag("skip").performClick()
+        until { ui.onAllNodesWithText("新版本 9.0.0 可以下载了。").fetchSemanticsNodes().isEmpty() }
+        tab(4)
+        click("checkUpdate")
+        ui.onNodeWithTag("download").assertExists()
+        ui.onNodeWithTag("skip").assertDoesNotExist()
+        ui.onNodeWithTag("autoUpdate").performScrollTo().performClick()
+        until { !vm.settings.value.updates }
     }
 
     @Test fun inspectGradesSearchAndKeepPrivacyWhileSwitchingTerms() {

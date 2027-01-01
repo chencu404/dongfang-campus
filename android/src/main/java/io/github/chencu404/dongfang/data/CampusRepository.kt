@@ -49,7 +49,10 @@ internal data class AccountView(
     val loaded: Boolean = false,
     val locked: Boolean = false,
     val masked: String? = null,
+    /** Queries can run, possibly after signing in again with the saved password. */
     val connected: Boolean = false,
+    /** The password is saved on this device. */
+    val kept: Boolean = false,
     val automatic: Boolean = true,
     val table: Timetable? = null,
     val updated: Long = 0,
@@ -76,11 +79,13 @@ internal class CampusRepository(
     private val vault: Vault,
     private val portal: CampusPortal,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val saved: Store<SavedLogin> = NoLogin,
     private val now: () -> Long = System::currentTimeMillis
 ) {
     // Serialize foreground refresh, interactive login, logout and WorkManager in this process.
     private val lock = Mutex()
     private var record: Record? = null
+    private var login: SavedLogin? = null
     @Volatile private var completedSync = 0L
     private val mutable = MutableStateFlow(AccountView())
     val state = mutable.asStateFlow()
@@ -92,7 +97,8 @@ internal class CampusRepository(
         else AccountView(
             loaded = true,
             masked = "•••• " + user.student.takeLast(4),
-            connected = user.session != null,
+            connected = user.session != null || user.renewable,
+            kept = login != null,
             automatic = user.automatic,
             table = user.table,
             updated = user.updated,
@@ -109,10 +115,18 @@ internal class CampusRepository(
         )
     }
 
+    private val Record.renewable get() = login != null && issue?.needsPerson != true
+
     private fun load() {
         if (!mutable.value.loaded) {
             try {
                 record = vault.read()
+                // Without a readable password the student simply signs in by hand, as before.
+                login = runCatching { saved.read() }.getOrNull()
+                if (login != null && login?.student != record?.student) {
+                    login = null
+                    runCatching { saved.clear() }
+                }
                 publish()
             } catch (_: Exception) {
                 mutable.value = AccountView(loaded = true, locked = true, issue = Problem.LOCAL)
@@ -137,13 +151,18 @@ internal class CampusRepository(
         record = next
     }
 
+    private fun forget() {
+        login = null
+        try { saved.clear() } catch (_: Exception) { reject(Problem.LOCAL) }
+    }
+
     suspend fun abandon() = withContext(io) { lock.withLock { portal.abandon() } }
 
     suspend fun refreshChallenge() = withContext(io) {
         lock.withLock { portal.refreshChallenge() }
     }
 
-    suspend fun signIn(student: String, password: CharArray, captcha: String, automatic: Boolean) {
+    suspend fun signIn(student: String, password: CharArray, captcha: String, automatic: Boolean, keep: Boolean = false) {
         try {
             withContext(io) {
                 lock.withLock {
@@ -151,12 +170,16 @@ internal class CampusRepository(
                     val previous = record
                     if (previous != null && previous.student != student) reject(Problem.ACCOUNT)
                     publish(Stage.LOGIN)
+                    val copy = if (keep) SavedLogin(student, String(password)) else null
                     try {
                         val session = portal.login(student, password, captcha)
                         val user = previous?.copy(session = session, automatic = automatic,
                             attempted = 0, issue = null) ?: Record(student, session, automatic)
                         persist(user)
-                        syncLocked(user)
+                        // Staying signed in is a convenience: without it the sign-in itself is still good.
+                        runCatching { forget() }
+                        if (copy != null && runCatching { saved.write(copy) }.isSuccess) login = copy
+                        syncLocked(fresh = true)
                     } finally {
                         publish()
                     }
@@ -167,12 +190,80 @@ internal class CampusRepository(
         }
     }
 
+    /** The student asks to go on with the saved password, with the code from the school's picture if there is one. */
+    suspend fun signInSaved(captcha: String) = withContext(io) {
+        lock.withLock {
+            load()
+            try {
+                renew(captcha)?.let { reject(it) }
+                syncLocked(fresh = true)
+            } finally {
+                publish()
+            }
+        }
+    }
+
+    /** Deletes the saved password. The current session stays valid until the school ends it. */
+    suspend fun forgetLogin() = withContext(io) {
+        lock.withLock {
+            load()
+            forget()
+            val user = record
+            if (user != null && user.session == null) persist(user.copy(issue = Problem.EXPIRED))
+            publish()
+        }
+    }
+
+    /**
+     * One sign-in with the saved password. [captcha] is null when nobody is there to read a code. A rejected password
+     * is deleted at once and is never sent twice, because the school locks an account after a few failures.
+     */
+    private suspend fun renew(captcha: String? = null): Problem? {
+        val user = record ?: return Problem.EXPIRED
+        val own = login ?: return Problem.EXPIRED
+        publish(Stage.LOGIN)
+        // The form must be a new one: a code that was shown earlier is no longer valid.
+        if (captcha == null) portal.abandon()
+        try {
+            val session = portal.login(own.student, own.password.toCharArray(), captcha.orEmpty())
+            persist(user.copy(session = session, issue = null))
+            return null
+        } catch (error: Exception) {
+            var issue = error.problem()
+            if (issue == Problem.LOCAL) throw error
+            if (captcha == null) portal.abandon()
+            if (issue == Problem.LOGIN) issue = Problem.SAVED_LOGIN
+            // Written first: it stops further attempts even if the password could not be deleted.
+            persist(user.copy(session = null, attempted = now(), issue = issue,
+                reports = user.reports.map { if (it.issue == Problem.EXPIRED) it.copy(issue = issue) else it }))
+            if (issue == Problem.SAVED_LOGIN) forget()
+            return issue
+        }
+    }
+
+    /** Lets one operation sign in again at most once, before its first query or when the school ended the session. */
+    private inner class Renewal(private var used: Boolean = false) {
+        suspend fun run(block: suspend (Record) -> Problem?): Problem? {
+            if (record?.session == null) again()?.let { return it }
+            val issue = block(record ?: return Problem.EXPIRED)
+            if (issue != Problem.EXPIRED || used || login == null) return issue
+            again()?.let { return it }
+            return block(record ?: return Problem.EXPIRED)
+        }
+
+        private suspend fun again(): Problem? {
+            if (used || record?.renewable != true) return Problem.EXPIRED
+            used = true
+            return renew()
+        }
+    }
+
     suspend fun sync(manual: Boolean = false, background: Boolean = false): Problem? = withContext(io) {
         val generation = completedSync
         lock.withLock {
             load()
             val user = record ?: return@withLock null
-            if (user.session == null) return@withLock Problem.EXPIRED
+            if (user.session == null && !user.renewable) return@withLock Problem.EXPIRED
             if (!manual && !user.automatic) return@withLock null
             // Avoid a second fetch when e.g. onStart and a scheduled run arrive together.
             if (completedSync != generation) return@withLock user.issue
@@ -187,22 +278,22 @@ internal class CampusRepository(
                 return@withLock user.issue
             }
             try {
-                syncLocked(user, background)
+                syncLocked(background)
             } finally {
                 publish()
             }
         }
     }
 
-    private suspend fun syncLocked(user: Record, background: Boolean = false): Problem? {
-        publish(Stage.SYNC)
-        var firstIssue = downloadAndStore(user)
+    private suspend fun syncLocked(background: Boolean = false, fresh: Boolean = false): Problem? {
+        val renewal = Renewal(fresh)
+        var firstIssue = renewal.run(::downloadAndStore)
         val term = record?.currentTerm
         if (term != null && !shouldStop(firstIssue)) {
             for (kind in ReportKind.entries) {
                 val current = record ?: break
                 if (current.session == null) break
-                val issue = fetchReport(current, kind, term)
+                val issue = renewal.run { fetchReport(it, kind, term) }
                 firstIssue = firstIssue ?: issue
                 if (shouldStop(issue)) break
             }
@@ -221,14 +312,14 @@ internal class CampusRepository(
         lock.withLock {
             load()
             val user = record ?: return@withLock Problem.EXPIRED
-            if (user.session == null) return@withLock Problem.EXPIRED
+            if (user.session == null && !user.renewable) return@withLock Problem.EXPIRED
             if (user.currentTerm?.choices()?.contains(term) != true) return@withLock Problem.CALENDAR
             val existing = user.reports.forTerm(kind, term)
             if (existing != before || (!refresh && existing?.updated != null && existing.updated > 0)) {
                 return@withLock existing?.issue
             }
             try {
-                fetchReport(user, kind, term)
+                Renewal().run { fetchReport(it, kind, term) }
             } finally {
                 publish()
             }
@@ -267,6 +358,7 @@ internal class CampusRepository(
 
     private suspend fun downloadAndStore(user: Record): Problem? {
         val session = user.session ?: return Problem.EXPIRED
+        publish(Stage.SYNC)
         val download = try {
             portal.download(user.student, session)
         } catch (error: Exception) {
@@ -310,19 +402,24 @@ internal class CampusRepository(
     /** Runs one extra read-only query. A failure never touches the current timetable or reports. */
     private suspend fun <T> query(block: suspend (Record, Session) -> Pair<T, Session>): Pair<Record, T> {
         load()
-        val user = record ?: reject(Problem.EXPIRED)
-        val session = user.session ?: reject(Problem.EXPIRED)
-        publish(Stage.SYNC)
-        try {
-            val (value, next) = block(user, session)
-            val updated = user.copy(session = next)
-            persist(updated)
-            return updated to value
-        } catch (e: Exception) {
-            val issue = e.problem()
-            if (issue.invalidatesSession) persist(user.copy(session = null, issue = issue))
-            throw e
+        var result: Pair<Record, T>? = null
+        var failure: Exception? = null
+        val issue = Renewal().run { user ->
+            val session = user.session ?: reject(Problem.EXPIRED)
+            publish(Stage.SYNC)
+            try {
+                val (value, next) = block(user, session)
+                val updated = user.copy(session = next)
+                persist(updated)
+                result = updated to value
+                null
+            } catch (e: Exception) {
+                failure = e
+                e.problem().also { if (it.invalidatesSession) persist(user.copy(session = null, issue = it)) }
+            }
         }
+        result?.let { return it }
+        throw failure?.takeIf { it.problem() == issue } ?: CampusException(issue ?: Problem.UNKNOWN)
     }
 
     suspend fun previewTerm(term: StudyTerm): Timetable = withContext(io) {
@@ -416,6 +513,7 @@ internal class CampusRepository(
     suspend fun logout() = withContext(io) {
         lock.withLock {
             portal.abandon()
+            forget()
             try {
                 vault.clear()
             } catch (_: Exception) {

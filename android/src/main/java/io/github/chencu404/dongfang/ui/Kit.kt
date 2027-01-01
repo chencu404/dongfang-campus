@@ -2,6 +2,11 @@ package io.github.chencu404.dongfang.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -25,6 +30,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
@@ -195,10 +201,15 @@ internal fun Facts(items: List<Pair<ImageVector, String>>, ink: Color, modifier:
 /** How far something has come. [name] says it in words for screen readers. */
 @Composable
 internal fun Progress(part: Float, name: String, modifier: Modifier = Modifier, color: Color = colors.primary,
-                      track: Color = colors.surfaceVariant) = Canvas(modifier.fillMaxWidth().height(6.dp).semantics { contentDescription = name }) {
-    val round = CornerRadius(size.height / 2)
-    drawRoundRect(track, cornerRadius = round)
-    if (part > 0) drawRoundRect(color, size = Size((size.width * part.coerceAtMost(1f)).coerceAtLeast(size.height), size.height), cornerRadius = round)
+                      track: Color = colors.surfaceVariant) {
+    val motion = LocalMotion.current
+    val shown = remember { Animatable(if (motion) 0f else part) }
+    LaunchedEffect(part, motion) { if (motion) shown.animateTo(part, tween(700, easing = Arriving)) else shown.snapTo(part) }
+    Canvas(modifier.fillMaxWidth().height(6.dp).semantics { contentDescription = name }) {
+        val round = CornerRadius(size.height / 2)
+        drawRoundRect(track, cornerRadius = round)
+        if (part > 0) drawRoundRect(color, size = Size((size.width * shown.value.coerceIn(0f, 1f)).coerceAtLeast(size.height), size.height), cornerRadius = round)
+    }
 }
 
 /** A dashed outline always means the same: something can be added here. */
@@ -211,11 +222,16 @@ internal fun Modifier.dashed(color: Color, corner: Dp) = drawBehind {
 /** Two to four short alternatives. */
 @Composable
 internal fun <T> Segments(items: List<T>, selected: T, label: (T) -> String, modifier: Modifier = Modifier, pick: (T) -> Unit) {
-    Row(modifier.fillMaxWidth().clip(ButtonShape).background(colors.surfaceVariant).padding(3.dp).selectableGroup()) {
+    val place = animateFloatAsState(items.indexOf(selected).toFloat(), settle(), label = "segment")
+    val thumb = colors.surface
+    Row(modifier.fillMaxWidth().clip(ButtonShape).background(colors.surfaceVariant).padding(3.dp).drawBehind {
+        if (selected !in items) return@drawBehind
+        val width = size.width / items.size
+        drawRoundRect(thumb, Offset(width * place.value, 0f), Size(width, size.height), CornerRadius(11.dp.toPx()))
+    }.selectableGroup()) {
         for (item in items) {
             val on = item == selected
-            val back by animateColorAsState(if (on) colors.surface else colors.surface.copy(alpha = 0f), label = "segment")
-            Box(Modifier.weight(1f).heightIn(min = 42.dp).clip(RoundedCornerShape(11.dp)).background(back)
+            Box(Modifier.weight(1f).heightIn(min = 42.dp).clip(RoundedCornerShape(11.dp))
                 .selectable(on, role = Role.RadioButton) { pick(item) }.padding(horizontal = 4.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center) {
                 Text(label(item), style = type.labelLarge, textAlign = TextAlign.Center,
@@ -342,9 +358,20 @@ private fun TabRail(tabs: List<Tab>, selected: Int, select: (Int) -> Unit) = Row
 private fun TabItem(tabs: List<Tab>, index: Int, chosen: Boolean, modifier: Modifier, select: (Int) -> Unit) {
     val (name, off, on) = tabs[index]
     val ink by animateColorAsState(if (chosen) colors.primary else colors.onSurfaceVariant, label = "tab")
+    val motion = LocalMotion.current
+    val grown = remember { Animatable(1f) }
+    val before = remember { booleanArrayOf(chosen) }
+    LaunchedEffect(chosen) {
+        // Only a change counts, so that nothing moves when the bar itself appears.
+        if (motion && chosen && !before[0]) {
+            grown.snapTo(.78f)
+            grown.animateTo(1f, spring(dampingRatio = .45f, stiffness = Spring.StiffnessMedium))
+        }
+        before[0] = chosen
+    }
     Column(modifier.testTag("tab$index").selectable(chosen, remember { MutableInteractionSource() }, ripple(bounded = false, radius = 38.dp),
         role = Role.Tab) { select(index) }.heightIn(min = 58.dp).padding(vertical = 7.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-        Icon(if (chosen) on else off, null, Modifier.size(24.dp), tint = ink)
+        Icon(if (chosen) on else off, null, Modifier.size(24.dp).graphicsLayer { scaleX = grown.value; scaleY = grown.value }, tint = ink)
         Text(name, Modifier.padding(top = 2.dp), style = type.labelSmall, color = ink, maxLines = 1,
             fontWeight = if (chosen) FontWeight.Bold else FontWeight.Medium)
     }
